@@ -8,19 +8,24 @@ from "my query is wrong".
 
 Run them in the BigQuery console (project `cincinnati-open-crash-data`,
 dataset `crashes`, region `us-east1`), or from `bq query --use_legacy_sql=false`.
-The whole dataset is small — a full scan of the fact table is about 40 MB, so
-you will not get near the 1 TB free tier no matter how hard you practise.
+The whole dataset is small — the entire fact table is about 126 MB, so you
+will not get near the 1 TB free tier no matter how hard you practise.
 
-Figures were verified 2026-10-02. The warehouse only changes when a load runs,
-and the feed has published no new crash day since 2026-08-24, so counts should
-match for a while. If one drifts, the query is still right.
+Figures were verified 2026-10-22. The warehouse only changes when a load runs,
+and neither feed has published a crash day after 2026-08-24. The new one is
+expected to resume around 2026-10-31, and counts will drift from then. If one
+drifts, the query is still right.
 
-Since 2026-10-15 new crashes come from a different feed (`7iz8-ecuw`;
-README.md, The source switch). Its crashes have `source_dataset = '7iz8-ecuw'`
-and NULL `cpd_neighborhood`, `community_council_neighborhood`, `zip`, unit type
-and exact `age`, so questions on those columns describe the history (crashes
-through 2026-08-24). For neighborhood questions across both feeds use the
-fact's `neighborhood`; for age, `age_range`.
+**Two feeds.** The history (221,289 crashes) came from Socrata `rvmt-pkmq`,
+which the city made private on 2026-10-15; everything since comes from
+`7iz8-ecuw` (README.md, The source switch). The fact's `source_dataset` says
+which. The new feed publishes fewer columns, so its crashes have NULL
+`cpd_neighborhood`, `community_council_neighborhood`, `sna_neighborhood`,
+`zip`, road class and exact `age`, and the unit category `Unknown`. Questions
+on those describe the history only. The neighborhood questions here use the
+fact's own `neighborhood` column instead: the city's current SNA
+neighborhoods, filled in for both feeds, and the scheme the ML panel is built
+on.
 
 ---
 
@@ -31,7 +36,7 @@ and each shows up in the questions below.
 
 **1. A row is a person, not a crash.** `fact_crash_person` is at
 person-per-crash grain. `COUNT(*)` counts people. Crashes need
-`COUNT(DISTINCT instanceid)`. There are 433,160 rows and 221,289 crashes —
+`COUNT(DISTINCT instanceid)`. There are 433,815 rows and 221,600 crashes —
 get this wrong and you are off by 1.96x.
 
 **2. The panel has a column called `crashes`, and so does the dataset.** In a
@@ -47,16 +52,19 @@ numeric prefix of a severity code.
 
 ## Schema cheat sheet
 
-**Fact** — `fact_crash_person`, 433,160 rows, one per person per crash.
+**Fact** — `fact_crash_person`, 433,815 rows, one per person per crash.
 
 | Column | Notes |
 |---|---|
-| `instanceid` | The crash key. Stable across publishes; shared by every person in one crash |
-| `localreportno` | Police report number |
+| `instanceid` | The crash key, shared by every person in one crash. A GUID for the history, the report number for `7iz8-ecuw` crashes |
+| `localreportno` | Police report number: the one key both feeds share |
+| `source_dataset` | `rvmt-pkmq` (the frozen history) or `7iz8-ecuw` |
+| `neighborhood` | SNA neighborhood in title case (`Westwood`), for both feeds. NULL for the 332 history crashes the new feed doesn't have; `Unknown or Outside of City Limits` is a real value |
 | `crash_date`, `crash_datetime` | Event time |
 | `reporting_lag_hours` | Crash to report, in hours |
 | `is_injured`, `is_fatal` | 0/1 at the **person** level |
-| `age`, `person_count` | Person attributes |
+| `age` | Exact age. History only: `7iz8-ecuw` publishes a range |
+| `age_range`, `person_count` | Age band for both feeds (`00-15`, `16-19` … `75+`, `Unknown`); `person_count` is always 1 |
 | `latitude`, `longitude` | Privacy-fuzzed, re-randomized every publish. Do not trust them |
 | `distance_to_cbd_m` | Derived from those coordinates, so equally fuzzy |
 | `crash_hash`, `loaded_at`, `socrata_updated_at` | ETL bookkeeping |
@@ -70,10 +78,10 @@ numeric prefix of a severity code.
 | `dim_crash_date` (view) | `crash_date_key` | `crash_year`, `crash_day_name`, `crash_is_weekend`, `crash_year_month` |
 | `dim_reported_date` (view) | `reported_date_key` | `reported_year`, `reported_day_name` |
 | `dim_time` | `crash_time_key` = `time_key` | `hour_24`, `time_of_day_band`, `is_rush_hour`, `is_overnight` |
-| `dim_location` | `location_key` | `cpd_neighborhood`, `community_council_neighborhood`, `sna_neighborhood`, `zip`, `road_class_desc`, `is_intersection` |
+| `dim_location` | `location_key` | `is_intersection`, `crash_location`, `address`; `cpd_neighborhood`, `community_council_neighborhood`, `sna_neighborhood`, `zip`, `road_class_desc` for the history only |
 | `dim_conditions` | `conditions_key` | `weather`, `light_conditions`, `is_dark`, `road_conditions`, `is_slick`, `is_adverse_weather` |
 | `dim_crash_type` | `crash_type_key` | `manner_of_crash`, `crash_severity`, `crash_severity_rank`, `is_injury_crash`, `is_fatal_crash`, `coding_era` |
-| `dim_person_profile` | `person_profile_key` | `type_of_person`, `is_motorist`, `unit_category`, `gender`, `age_band`, `injury_severity`, `injury_severity_rank` |
+| `dim_person_profile` | `person_profile_key` | `type_of_person`, `is_motorist`, `unit_category` (history only), `gender`, `age_band`, `injury_severity`, `injury_severity_rank` |
 
 Watch the values: `type_of_person` is `Driver` / `Occupant` / `Pedestrian` /
 `Unknown`, while `unit_category` spells it `Pedestrian/Skater`. Picking the
@@ -83,11 +91,11 @@ wrong one silently returns zero rows.
 
 | Table | What it is |
 |---|---|
-| `ml_crash_panel` | 205,746 rows: 53 neighborhoods × 3,882 days, complete grid including zero-crash days. Columns `crashes`, `crashes_next_7`, `lag_7`, `lag_364`, `roll_28`, `roll_91`, calendar flags |
+| `ml_crash_panel` | 194,100 rows: 50 neighborhoods × 3,882 days, complete grid including zero-crash days. `cell_id` is the fact's `neighborhood` upper-cased (`WESTWOOD`). Columns `crashes`, `crashes_next_7`, `lag_7`, `lag_364`, `roll_28`, `roll_91`, calendar flags |
 | `etl_load_log` | One row per pipeline run: `load_mode`, `status`, timings, `crashes_new` / `crashes_changed` / `crashes_removed` |
 | `etl_lease` | The single-writer lock. One row |
-| `stg_crash_person` | Raw strings from the last load only — currently a 90-day delta window, **not** the full history |
-| `vw_stg_crash_person_clean` | The cleaning view over staging: typed, labelled, with natural keys |
+| `stg_crash_person` | Raw strings from the last load only — currently a 90-day delta window, **not** the full history. Columns carry the new feed's names (`reportnumber`, `eventdate`, `agerange`, ...) |
+| `vw_stg_crash_person_clean` | The cleaning view over staging: typed, labelled, with natural keys. Leaves out staged crashes the history already has |
 
 ---
 
@@ -103,7 +111,8 @@ rows before 2010 — they are data-entry errors.
 
 **E3.** How many crashes happened in 2025?
 
-**E4.** Which 10 CPD neighborhoods have the most crashes?
+**E4.** Which 10 CPD neighborhoods have the most crashes? CPD neighborhoods
+exist only for the `rvmt-pkmq` history, so say so in the query.
 
 **E5.** Across all person-rows, how many people were injured and how many
 died?
@@ -243,7 +252,9 @@ below 0.5, or you will drown in noise from quiet neighborhoods.
 
 **H12.** Reconcile staging against the fact table. How many staged crashes are
 missing from the fact, and how many crashes inside the staged date window are
-missing from staging? What date window does staging currently hold?
+missing from staging? What date window does staging currently hold? *(staging
+holds the new feed's raw columns; match on the report number, which both feeds
+share)*
 
 **H13.** For each crash involving a pedestrian, pivot the person rows into
 counts of pedestrians and motorists. Return the five crashes with the most
@@ -257,7 +268,7 @@ earliest, and what does an early date imply about its trend?
 
 # Answer key
 
-Each query below was executed against the warehouse on 2026-10-02 and the
+Each query below was executed against the warehouse on 2026-10-22 and the
 result is shown. Your query does not have to match mine — only the answer
 does.
 
@@ -272,7 +283,7 @@ SELECT COUNT(*) AS person_rows, COUNT(DISTINCT instanceid) AS crashes
 FROM crashes.fact_crash_person;
 ```
 
-`433160` person-rows, `221289` crashes. The ratio is 1.96 people per crash.
+`433815` person-rows, `221600` crashes. The ratio is 1.96 people per crash.
 
 ### E2
 
@@ -293,7 +304,8 @@ FROM crashes.fact_crash_person
 WHERE EXTRACT(YEAR FROM crash_date) = 2025;
 ```
 
-`14968`.
+`15120`. 152 of them came from `7iz8-ecuw`: 2025 crashes the old feed never
+had.
 
 ### E4
 
@@ -301,6 +313,7 @@ WHERE EXTRACT(YEAR FROM crash_date) = 2025;
 SELECT l.cpd_neighborhood, COUNT(DISTINCT f.instanceid) AS crashes
 FROM crashes.fact_crash_person f
 JOIN crashes.dim_location l USING (location_key)
+WHERE f.source_dataset = 'rvmt-pkmq'
 GROUP BY 1
 ORDER BY crashes DESC
 LIMIT 10;
@@ -308,6 +321,11 @@ LIMIT 10;
 
 `WESTWOOD` 17,350 · `C. B. D. / RIVERFRONT` 15,439 · `WEST PRICE HILL` 9,903 ·
 `BONDHILL` 9,317.
+
+The filter changes nothing today, but every crash from `7iz8-ecuw` has a NULL
+`cpd_neighborhood`. Without it, a NULL row grows with every load once the new
+feed resumes, and would eventually top this list. For a ranking across both
+feeds, group by the fact's `neighborhood` instead, as M2 onward does.
 
 ### E5
 
@@ -318,7 +336,7 @@ SELECT SUM(is_injured) AS injured_people,
 FROM crashes.fact_crash_person;
 ```
 
-64,617 injured and 437 killed out of 433,160 people.
+64,741 injured and 437 killed out of 433,815 people.
 
 ### E6
 
@@ -330,7 +348,7 @@ GROUP BY 1
 ORDER BY crashes DESC;
 ```
 
-Friday 36,936, then Thursday 33,465, Wednesday 33,260, Tuesday 33,041. Eight
+Friday 36,986, then Thursday 33,514, Wednesday 33,299, Tuesday 33,085. Eight
 rows, not seven — the unknown-date member is in there too.
 
 ### E7
@@ -344,7 +362,7 @@ ORDER BY 2 DESC
 LIMIT 5;
 ```
 
-Clear 291,497 · Cloudy 69,988 · Rain 58,542 · Snow 8,379.
+Clear 291,977 · Cloudy 70,072 · Rain 58,607 · Snow 8,388 · Other/Unknown 3,307.
 
 ### E8
 
@@ -356,8 +374,8 @@ GROUP BY 1, 2
 ORDER BY p.injury_severity_rank;
 ```
 
-Six levels. `O - No Apparent Injury` dominates at 368,203;
-`C - Possible` 31,768; `B - Suspected Minor` 28,648. `injury_severity_rank` is
+Six levels. `O - No Apparent Injury` dominates at 368,734;
+`C - Possible` 31,811; `B - Suspected Minor` 28,721. `injury_severity_rank` is
 the column to sort by — the labels do not sort alphabetically into severity
 order.
 
@@ -370,8 +388,10 @@ SELECT ROUND(AVG(age), 1) AS avg_age,
 FROM crashes.fact_crash_person;
 ```
 
-Average 37.5 over 378,153 rows; 55,007 have no usable age. `AVG` ignores
+Average 37.5 over 378,152 rows; 55,663 have no usable age. `AVG` ignores
 NULLs, and `COUNT(age)` versus `COUNT(*)` is how you see how many it skipped.
+All 655 rows from `7iz8-ecuw` are among the missing: that feed publishes an
+age range, not an age, so `age_range` is the column that covers both feeds.
 
 ### E10
 
@@ -382,7 +402,7 @@ JOIN crashes.dim_location l USING (location_key)
 GROUP BY 1;
 ```
 
-NULL 120,913 · true 29,657 · false 70,719. They sum to exactly 221,289, which
+NULL 121,205 · true 29,661 · false 70,734. They sum to exactly 221,600, which
 is worth checking: if a crash's rows mapped to several locations the groups
 would overlap and the sum would exceed the total.
 
@@ -396,7 +416,7 @@ GROUP BY 1
 ORDER BY 1;
 ```
 
-2021: 17,240 · 2022: 15,918 · 2023: 14,998 · 2024: 15,427 · 2025: 14,968.
+2021: 17,242 · 2022: 15,918 · 2023: 14,998 · 2024: 15,427 · 2025: 15,120.
 
 ### E12
 
@@ -409,7 +429,7 @@ ORDER BY crashes DESC
 LIMIT 5;
 ```
 
-16:00 is worst with 17,931, then 17:00 (17,317) and 15:00 (16,837). The
+16:00 is worst with 17,961, then 17:00 (17,338) and 15:00 (16,856). The
 afternoon commute, not the morning one. Note this dimension joins on
 `crash_time_key = time_key`, so `USING` does not work.
 
@@ -420,7 +440,7 @@ SELECT COUNTIF(latitude IS NULL) AS no_lat, COUNT(*) AS rows_total
 FROM crashes.fact_crash_person;
 ```
 
-305 of 433,160.
+312 of 433,815.
 
 ### E14
 
@@ -431,8 +451,8 @@ ORDER BY started_at DESC
 LIMIT 5;
 ```
 
-Recent deltas all show 0 new and 0 removed — correct, because the feed has
-published no new crash day since 2026-08-24.
+Recent runs all show 0 new and 0 removed — correct, because neither feed has
+published a crash day after 2026-08-24.
 
 ### E15
 
@@ -443,7 +463,7 @@ SELECT COUNT(DISTINCT cell_id) AS neighborhoods,
 FROM crashes.ml_crash_panel;
 ```
 
-53 × 3,882 = 205,746 exactly. The grid is complete, including days with zero
+50 × 3,882 = 194,100 exactly. The grid is complete, including days with zero
 crashes, which is what makes H1 and H9 possible.
 
 ---
@@ -469,28 +489,27 @@ GROUP BY yr
 ORDER BY yr;
 ```
 
-2022: 21.4% · 2023: 22.0% · 2024: 20.8% · 2025: 20.2%.
+2022: 21.4% · 2023: 22.0% · 2024: 20.8% · 2025: 20.3%.
 
 The CTE collapsing to one row per crash is the point. Drop it and average
 `is_injury_crash` straight over person-rows and you get 27.0 / 27.4 / 25.8 /
-25.1 — five to six points too high every year, because each crash is weighted
+25.3 — five to six points too high every year, because each crash is weighted
 by how many people were in it and injury crashes involve more people. The
 wrong answer looks completely plausible on its own.
 
 ### M2
 
 ```sql
-SELECT l.cpd_neighborhood,
-       COUNT(DISTINCT IF(EXTRACT(YEAR FROM f.crash_date) = 2024, f.instanceid, NULL)) AS y2024,
-       COUNT(DISTINCT IF(EXTRACT(YEAR FROM f.crash_date) = 2025, f.instanceid, NULL)) AS y2025
-FROM crashes.fact_crash_person f
-JOIN crashes.dim_location l USING (location_key)
+SELECT neighborhood,
+       COUNT(DISTINCT IF(EXTRACT(YEAR FROM crash_date) = 2024, instanceid, NULL)) AS y2024,
+       COUNT(DISTINCT IF(EXTRACT(YEAR FROM crash_date) = 2025, instanceid, NULL)) AS y2025
+FROM crashes.fact_crash_person
 GROUP BY 1
 ORDER BY y2025 DESC;
 ```
 
-`WESTWOOD` 1,272 → 1,164 · `C. B. D. / RIVERFRONT` 1,221 → 1,119 ·
-`BONDHILL` 629 → 707.
+`Westwood` 1,272 → 1,188 · `Downtown` 1,190 → 1,135 · `Cuf` 763 → 711.
+`Bond Hill` is the one big neighborhood that rose, 510 → 581.
 
 `COUNT(DISTINCT IF(...))` is the pivot idiom: the `IF` returns NULL for the
 other year and `COUNT` skips NULLs.
@@ -498,18 +517,19 @@ other year and `COUNT` skips NULLs.
 ### M3
 
 ```sql
-SELECT l.cpd_neighborhood,
+SELECT f.neighborhood,
        COUNT(DISTINCT f.instanceid) AS fatal_crashes,
        RANK() OVER (ORDER BY COUNT(DISTINCT f.instanceid) DESC) AS rnk
 FROM crashes.fact_crash_person f
-JOIN crashes.dim_location l USING (location_key)
 JOIN crashes.dim_crash_type t USING (crash_type_key)
 WHERE t.is_fatal_crash
 GROUP BY 1
 ORDER BY rnk;
 ```
 
-`WESTWOOD` 31 · `BONDHILL` 24 · `C. B. D. / RIVERFRONT` 23.
+`Westwood` 33 · `Downtown` 22 · then `Avondale` and `Bond Hill` tied on 18,
+both ranked 3. The next four tie on 15 and are all ranked 5: `RANK` leaves a
+gap after a tie, where `DENSE_RANK` would number them 4.
 
 A window function may wrap an aggregate in the same `SELECT`; the window is
 applied after grouping.
@@ -536,10 +556,9 @@ want them NULL instead, you have to say so explicitly.
 ### M5
 
 ```sql
-SELECT l.cpd_neighborhood, COUNT(*) AS person_rows,
+SELECT f.neighborhood, COUNT(*) AS person_rows,
        ROUND(100 * AVG(CAST(c.is_dark AS INT64)), 1) AS pct_dark
 FROM crashes.fact_crash_person f
-JOIN crashes.dim_location l USING (location_key)
 JOIN crashes.dim_conditions c USING (conditions_key)
 GROUP BY 1
 HAVING person_rows >= 2000
@@ -547,7 +566,7 @@ ORDER BY pct_dark DESC
 LIMIT 5;
 ```
 
-`FAIRVIEW` 32.8% · `OVER-THE-RHINE` 29.4% · `EAST PRICE HILL` 29.0%.
+`Roll Hill` 32.0% · `Pendleton` 31.4% · `North Fairmount` 30.5%.
 
 `AVG` over a boolean cast to INT64 is the compact way to write "percentage
 where true".
@@ -555,22 +574,22 @@ where true".
 ### M6
 
 ```sql
-SELECT cpd_neighborhood, manner_of_crash, crashes
+SELECT neighborhood, manner_of_crash, crashes
 FROM (
-  SELECT l.cpd_neighborhood, t.manner_of_crash, COUNT(DISTINCT f.instanceid) AS crashes
+  SELECT f.neighborhood, t.manner_of_crash, COUNT(DISTINCT f.instanceid) AS crashes
   FROM crashes.fact_crash_person f
-  JOIN crashes.dim_location l USING (location_key)
   JOIN crashes.dim_crash_type t USING (crash_type_key)
   GROUP BY 1, 2
   QUALIFY ROW_NUMBER() OVER (
-    PARTITION BY l.cpd_neighborhood
+    PARTITION BY f.neighborhood
     ORDER BY COUNT(DISTINCT f.instanceid) DESC) <= 3
 )
-ORDER BY cpd_neighborhood, crashes DESC;
+ORDER BY neighborhood, crashes DESC;
 ```
 
-`AVONDALE`: Angle 2,388 · Rear-End 2,104 · Not Collision Between Two Motor
-Vehicles 1,479.
+`Avondale`: Angle 3,203 · Rear-End 2,786 · Not Collision Between Two Motor
+Vehicles 2,038. The first three rows have a NULL neighborhood: the 332 history
+crashes the new feed doesn't have, which BigQuery sorts first.
 
 `QUALIFY` filters on a window function without a wrapping subquery — the
 BigQuery feature most worth knowing if you come from Postgres.
@@ -588,7 +607,7 @@ GROUP BY 1
 ORDER BY avg_lag_hours DESC;
 ```
 
-`Serious Injury Suspected` is slowest at 50.5 hours. `Property Damage Only` is
+`Serious Injury Suspected` is slowest at 50.3 hours. `Property Damage Only` is
 15.4 and `Fatal` is only 12.9.
 
 The direction is worth pausing on: fatal crashes are reported fastest because
@@ -607,7 +626,8 @@ ORDER BY crashes DESC
 LIMIT 5;
 ```
 
-Friday Evening Rush, 9,016. The top three are all Evening Rush.
+Friday Evening Rush, 9,026. The top five are all Evening Rush, Friday down to
+Monday.
 
 ### M9
 
@@ -618,7 +638,7 @@ JOIN crashes.dim_person_profile p USING (person_profile_key)
 WHERE p.type_of_person = 'Pedestrian';
 ```
 
-`4438`. Use `type_of_person`, not `unit_category` — the latter spells it
+`4456`. Use `type_of_person`, not `unit_category` — the latter spells it
 `Pedestrian/Skater`, and `= 'Pedestrian'` there returns nothing at all without
 raising an error.
 
@@ -626,12 +646,11 @@ raising an error.
 
 ```sql
 WITH y AS (
-  SELECT l.cpd_neighborhood AS hood,
-         EXTRACT(YEAR FROM f.crash_date) AS yr,
-         COUNT(DISTINCT f.instanceid) AS crashes
-  FROM crashes.fact_crash_person f
-  JOIN crashes.dim_location l USING (location_key)
-  WHERE f.crash_date >= '2022-01-01'
+  SELECT neighborhood AS hood,
+         EXTRACT(YEAR FROM crash_date) AS yr,
+         COUNT(DISTINCT instanceid) AS crashes
+  FROM crashes.fact_crash_person
+  WHERE crash_date >= '2022-01-01'
   GROUP BY 1, 2
 )
 SELECT hood, yr, crashes,
@@ -641,7 +660,9 @@ FROM y
 ORDER BY hood, yr;
 ```
 
-`AVONDALE`: 2022 587 → 2023 499 (−88) → 2024 492 (−7).
+`Avondale`: 2022 790 → 2023 692 (−98) → 2024 681 (−11) → 2025 666 (−15) →
+2026 434 (−232). That last drop is not real: 2026 stops at 2026-08-24, so it
+is eight months against twelve. H6 is about exactly this.
 
 ### M11
 
@@ -652,8 +673,10 @@ ORDER BY crashes DESC, day
 LIMIT 5;
 ```
 
-16 crashes in one neighborhood-day, twice: `C. B. D. / RIVERFRONT` on
-2018-01-17 and `WESTWOOD` on 2022-01-28. Both are winter days — see H11.
+18 crashes in one neighborhood-day: `DOWNTOWN` on 2018-01-17, then `WESTWOOD`
+with 16 on 2022-01-28. Both are winter days — see H11. Panel cells are the
+fact's `neighborhood` upper-cased (`Westwood` there, `WESTWOOD` here), so
+compare the two with `UPPER()`.
 
 ### M12
 
@@ -668,8 +691,7 @@ ORDER BY mean_per_day DESC
 LIMIT 5;
 ```
 
-`WESTWOOD` 3.655/day · `C. B. D. / RIVERFRONT` 3.136 · `WEST PRICE HILL`
-2.039. The mean of `roll_28` tracks the mean of `crashes` almost exactly,
+`WESTWOOD` 3.682/day · `DOWNTOWN` 3.102 · `AVONDALE` 2.222. The mean of `roll_28` tracks the mean of `crashes` almost exactly,
 which is a decent sanity check that the rolling feature is centred correctly.
 
 ### M13
@@ -687,7 +709,7 @@ GROUP BY 1
 ORDER BY people;
 ```
 
-1 person: 58,181 (26.29%) · 2: 131,749 (59.54%) · 3: 21,301 (9.63%).
+1 person: 58,260 (26.29%) · 2: 131,916 (59.53%) · 3: 21,340 (9.63%).
 
 `SUM(COUNT(*)) OVER ()` — an aggregate inside a window — is the idiom for
 "percentage of the whole" without a second pass.
@@ -705,7 +727,9 @@ FROM (
 );
 ```
 
-`91025` — 41% of all crashes.
+`91025` — 41% of all crashes. That is a history figure: `7iz8-ecuw`
+publishes no unit type, so all of its rows share the category `Unknown` and
+none of its crashes can count here.
 
 ### M15
 
@@ -733,12 +757,14 @@ GROUP BY 1, 2
 ORDER BY yr, coding_era;
 ```
 
-2018 splits 18,098 `Pre-2019` against **85** already coded `2019+`. 2019 is
-18,015 `2019+` against a single `Pre-2019` crash.
+2018 splits 18,107 `Pre-2019` against **85** already coded `2019+`. 2019 is
+18,017 `2019+` against a single `Pre-2019` crash.
 
 So the eras do mostly follow time, but the boundary is ragged in both
 directions. Filtering on era to mean "before 2019" silently drops 85 crashes
-and picks up one. See H3 for how bad it gets over the full history.
+and picks up one. See H3 for how bad it gets over the full history. The
+strays are all history: `7iz8-ecuw` publishes no severity code, so its crashes
+take their era from the crash date and always fall on the right side.
 
 ### M17
 
@@ -754,7 +780,8 @@ ORDER BY people DESC
 LIMIT 5;
 ```
 
-Passenger Car 31 · SUV 36 · Pickup 42.
+Passenger Car 31 · SUV 36 · Pickup 43. Exact age and unit category are both
+history-only, so this is an `rvmt-pkmq` answer whatever the date.
 
 `APPROX_QUANTILES(x, 2)[OFFSET(1)]` is the median: split into 2 buckets, take
 the middle boundary. For p90 use `APPROX_QUANTILES(x, 100)[OFFSET(90)]`.
@@ -771,7 +798,9 @@ GROUP BY 1
 ORDER BY avg_seconds DESC;
 ```
 
-`reprocess` 306.0s avg · `full` 109.5s · `delta` 81.8s (slowest 197s).
+`reprocess` 306.0s avg · `full` 208.8s · `delta` 159.0s (slowest 273s). These
+move with every run; loads in Cloud Run take longer than the early local
+ones did.
 
 ---
 
@@ -793,8 +822,9 @@ ORDER BY quiet_days DESC
 LIMIT 5;
 ```
 
-`O'BRYONVILLE`, 176 consecutive quiet days from 2024-12-05 to 2025-05-29. It
-holds the next two places as well.
+`COLUMBIA TUSCULUM`, 92 consecutive quiet days from 2020-02-20 to 2020-05-21,
+a run that takes in the spring 2020 lockdown. `ENGLISH WOODS_NORTH FAIRMOUNT`
+holds three of the other four places.
 
 The trick: for rows that are consecutive by date, `day` minus the row number
 is constant. Subtracting the row number as an interval collapses each run to a
@@ -819,8 +849,8 @@ ORDER BY roll7 DESC
 LIMIT 5;
 ```
 
-`C. B. D. / RIVERFRONT` 52 crashes in the week ending 2018-01-19 ·
-`WESTWOOD` 47 ending 2019-12-14.
+`DOWNTOWN` 56 crashes in the week ending 2018-01-19 · `WESTWOOD` 49 ending
+2020-06-23.
 
 The CTE is not stylistic. Putting the `SUM(...) OVER (...)` directly inside
 the `ORDER BY` of the `ROW_NUMBER` window fails with
@@ -841,8 +871,8 @@ ORDER BY 1;
 
 | era | first | last | crashes |
 |---|---|---|---:|
-| `2019+` | 2010-02-23 | 2026-08-24 | 120,870 |
-| `Pre-2019` | 2012-01-02 | 2025-04-23 | 100,413 |
+| `2019+` | 2010-02-23 | 2026-08-24 | 121,162 |
+| `Pre-2019` | 2012-01-02 | 2025-04-23 | 100,432 |
 
 The ranges overlap across thirteen years. `coding_era` describes **which
 coding scheme a row uses**, not when the crash happened — the same report can
@@ -850,22 +880,25 @@ carry old-scheme severity long after 2019, and some pre-2019 crashes were
 entered or amended under the new scheme. Filter on `crash_date` for time, and
 use `coding_era` only to avoid comparing scales that are not comparable.
 
+The overlap is all history. `7iz8-ecuw` publishes no severity code, so the
+pipeline dates its crashes' era from the crash itself (see M16).
+
 ### H4
 
 ```sql
-SELECT l.cpd_neighborhood,
-       COUNT(*)                      AS person_rows,
-       COUNT(DISTINCT f.instanceid)  AS crashes,
-       ROUND(COUNT(*) / COUNT(DISTINCT f.instanceid), 2) AS people_per_crash
-FROM crashes.fact_crash_person f
-JOIN crashes.dim_location l USING (location_key)
+SELECT neighborhood,
+       COUNT(*)                    AS person_rows,
+       COUNT(DISTINCT instanceid)  AS crashes,
+       ROUND(COUNT(*) / COUNT(DISTINCT instanceid), 2) AS people_per_crash
+FROM crashes.fact_crash_person
 GROUP BY 1
 HAVING crashes >= 1000
 ORDER BY people_per_crash DESC
 LIMIT 5;
 ```
 
-`S.. CUMMINSVILLE` and `BONDHILL` both 2.08, `CAMP WASHINGTON` 2.07. The
+`South Cumminsville` 2.10, `Paddock Hills` 2.08, `Bond Hill` and
+`Camp Washington` 2.07. The
 spread is narrow — around 2 everywhere — which is exactly why the grain trap
 is dangerous. A wrong answer here is not obviously wrong; it is just
 consistently about twice too big.
@@ -902,18 +935,17 @@ GROUP BY 1
 ORDER BY 1 DESC;
 ```
 
-2026-08: 628 · 2026-07: 1,133 · 2026-06: 1,035. August is short because the
+2026-08: 634 · 2026-07: 1,150 · 2026-06: 1,042. August is short because the
 feed stops at 2026-08-24.
 
 ### H6
 
 ```sql
 WITH w AS (
-  SELECT l.cpd_neighborhood AS hood, EXTRACT(YEAR FROM f.crash_date) AS yr, f.instanceid
-  FROM crashes.fact_crash_person f
-  JOIN crashes.dim_location l USING (location_key)
-  WHERE EXTRACT(MONTH FROM f.crash_date) BETWEEN 1 AND 8
-    AND EXTRACT(YEAR FROM f.crash_date) IN (2025, 2026)
+  SELECT neighborhood AS hood, EXTRACT(YEAR FROM crash_date) AS yr, instanceid
+  FROM crashes.fact_crash_person
+  WHERE EXTRACT(MONTH FROM crash_date) BETWEEN 1 AND 8
+    AND EXTRACT(YEAR FROM crash_date) IN (2025, 2026)
 ),
 p AS (
   SELECT hood,
@@ -927,7 +959,8 @@ WHERE y2025 >= 100
 ORDER BY pct_change DESC;
 ```
 
-`N/A` +8.8% · `HARTWELL` +4.7% · `WEST END` +3.1%.
+`Unknown or Outside of City Limits` +11.2% · `Bond Hill` +10.4% · `Clifton`
++2.4%.
 
 The month filter is the whole question. 2026 data stops at 2026-08-24, so a
 full-year comparison would show every neighborhood down by a third — an
@@ -935,8 +968,8 @@ artefact of the publication lag, not a safety improvement. Restricting both
 years to January–August makes them comparable, and even then August 2026 is
 partial.
 
-`N/A` appearing at the top is a reminder that it is a real neighborhood value
-in this feed, not a NULL.
+`Unknown or Outside of City Limits` at the top is a reminder that it is a
+real value in this column, not a NULL.
 
 ### H7
 
@@ -967,8 +1000,9 @@ GROUP BY 1
 ORDER BY 1;
 ```
 
-2023: p50 0.02h, p90 1.42h, p99 83.9h · 2024: 0.03 / 1.52 / 104.3 · 2025:
-0.03 / 1.70 / 92.4.
+2023: p50 0.02h, p90 1.42h, p99 85.0h · 2024: 0.03 / 1.55 / 107.5 · 2025:
+0.03 / 1.70 / 92.0 · 2026: 0.02 / 1.58 / 96.3. `APPROX_QUANTILES` is
+approximate, so expect the last digit to wobble between runs.
 
 A median of about one minute and a p99 of three to four days: most reports are
 filed on the spot, and a long tail is amended much later. Reporting lag is
@@ -991,24 +1025,23 @@ SELECT COUNTIF(crashes_next_7 != forward_7) AS mismatches,
 FROM chk;
 ```
 
-0 mismatches, 371 NULL labels, 205,746 rows checked.
+0 mismatches, 350 NULL labels, 194,100 rows checked.
 
 The label is the forward sum over days *d+1* through *d+7* — note
 `1 FOLLOWING`, not `CURRENT ROW`, which would leak the target day into its own
-feature. The 371 NULLs are the last 7 days of each of the 53 cells
-(53 × 7 = 371): their future does not exist yet, so they must be excluded from
+feature. The 350 NULLs are the last 7 days of each of the 50 cells
+(50 × 7 = 350): their future does not exist yet, so they must be excluded from
 training rather than treated as zero.
 
 ### H10
 
 ```sql
-SELECT l.cpd_neighborhood,
+SELECT f.neighborhood,
        COUNT(DISTINCT f.instanceid) AS crashes,
        COUNT(DISTINCT IF(t.is_fatal_crash, f.instanceid, NULL)) AS fatal,
        ROUND(1000 * COUNT(DISTINCT IF(t.is_fatal_crash, f.instanceid, NULL))
              / COUNT(DISTINCT f.instanceid), 2) AS fatal_per_1000
 FROM crashes.fact_crash_person f
-JOIN crashes.dim_location l USING (location_key)
 JOIN crashes.dim_crash_type t USING (crash_type_key)
 GROUP BY 1
 HAVING crashes >= 2000
@@ -1016,12 +1049,12 @@ ORDER BY fatal_per_1000 DESC
 LIMIT 5;
 ```
 
-`WINTON HILLS` 5.73 per 1,000 (14 of 2,443) · `SPRING GROVE VILLAGE` 3.10 ·
-`CARTHAGE` 2.71.
+`Winton Hills` 4.88 per 1,000 (10 of 2,050) · `East End` 3.33 ·
+`Spring Grove Village` 3.05.
 
-Compare with M3, where `WESTWOOD` led on raw fatal counts and does not appear
+Compare with M3, where `Westwood` led on raw fatal counts and does not appear
 here at all. Rates and counts rank differently, and the volume floor is what
-keeps the rate list from being noise — 14 deaths is still a small numerator,
+keeps the rate list from being noise — 10 deaths is still a small numerator,
 so treat the ordering as suggestive.
 
 ### H11
@@ -1034,8 +1067,8 @@ ORDER BY crashes - roll_91 DESC
 LIMIT 5;
 ```
 
-`C. B. D. / RIVERFRONT` 2018-01-17: 16 crashes against a 3.23 baseline.
-`WESTWOOD` and `CLIFTON` both spike on 2022-01-28.
+`DOWNTOWN` 2018-01-17: 18 crashes against a 3.26 baseline. `WESTWOOD` and
+`CLIFTON` both spike on 2022-01-28.
 
 Several neighborhoods spiking on the same day is the signal worth noticing —
 that is weather, not a local change. 2022-01-28 was a winter storm. A model
@@ -1046,29 +1079,39 @@ loading `ml_weather_daily`.
 
 ```sql
 WITH staged AS (
-  SELECT DISTINCT instanceid, DATE(crash_datetime) AS d
-  FROM crashes.vw_stg_crash_person_clean
+  SELECT reportnumber AS report, MAX(DATE(SAFE_CAST(eventdate AS DATETIME))) AS d
+  FROM crashes.stg_crash_person
+  GROUP BY 1
 ),
 win AS (SELECT MIN(d) AS lo, MAX(d) AS hi FROM staged)
 SELECT
   (SELECT COUNT(*) FROM staged s
     WHERE NOT EXISTS (SELECT 1 FROM crashes.fact_crash_person f
-                       WHERE f.instanceid = s.instanceid)) AS staged_not_in_fact,
-  (SELECT COUNT(DISTINCT f.instanceid) FROM crashes.fact_crash_person f, win
+                       WHERE f.localreportno = s.report)) AS staged_not_in_fact,
+  (SELECT COUNT(DISTINCT f.localreportno) FROM crashes.fact_crash_person f, win
     WHERE f.crash_date BETWEEN win.lo AND win.hi
       AND NOT EXISTS (SELECT 1 FROM staged s
-                       WHERE s.instanceid = f.instanceid)) AS fact_not_in_staged,
+                       WHERE s.report = f.localreportno)) AS fact_not_in_staged,
   (SELECT lo FROM win) AS window_start,
   (SELECT hi FROM win) AS window_end;
 ```
 
-0 and 0, over the window 2026-05-26 to 2026-08-24.
+0 and 2, over the window 2026-05-26 to 2026-08-24.
 
-Both zeros matter and they mean different things. Nothing staged is missing
-from the fact, so the last load applied completely. And nothing in the fact
-inside that window is absent from staging, so no crash has silently
-disappeared upstream. The window is 90 days wide because the last run was a
-delta — this query against a freshly-run `--full` would cover all of history.
+The two numbers mean different things. Nothing staged is missing from the
+fact, so the last load applied completely. The 2 fact crashes missing from
+staging are both `rvmt-pkmq` history: crashes the old feed had and the new one
+doesn't (two of the 332 with a NULL `neighborhood`). History is frozen, so no
+load deletes them. A `7iz8-ecuw` crash on that list would mean one had
+silently disappeared upstream.
+
+The match is on the report number because it is the only key both feeds
+share: history `instanceid`s are GUIDs, and staging has no `instanceid` at
+all. Don't reconcile through `vw_stg_crash_person_clean` either. It leaves out
+every staged crash the history already has, so every history crash in the
+window would look missing. The window is 90 days wide because the last run
+was a delta — this query against a freshly-run `--full` would cover all of
+history.
 
 ### H13
 
@@ -1095,11 +1138,10 @@ clause.
 
 ```sql
 WITH daily AS (
-  SELECT l.cpd_neighborhood AS hood, f.crash_date AS d,
-         COUNT(DISTINCT f.instanceid) AS c
-  FROM crashes.fact_crash_person f
-  JOIN crashes.dim_location l USING (location_key)
-  WHERE f.crash_date >= '2010-01-01'
+  SELECT neighborhood AS hood, crash_date AS d,
+         COUNT(DISTINCT instanceid) AS c
+  FROM crashes.fact_crash_person
+  WHERE crash_date >= '2010-01-01'
   GROUP BY 1, 2
 ),
 cum AS (
@@ -1115,8 +1157,10 @@ GROUP BY hood
 ORDER BY halfway_date;
 ```
 
-`O'BRYONVILLE` 2018-08-29 · `COLUMBIA / TUSCULUM` 2018-10-07 · `CALIFORNIA`
-2018-10-10.
+`Columbia Tusculum` 2018-02-04 · `California` 2018-10-23 · `Mt. Adams`
+2018-11-21. The NULL row in fourth place is the 332 history crashes with no
+neighborhood, and `Unknown or Outside of City Limits` is a real value; filter
+both out for a list of places.
 
 Two windows over the same partition: a running total ordered by date, divided
 by an unordered total for the whole partition. Omitting `ORDER BY` is what
