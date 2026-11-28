@@ -21,8 +21,9 @@ which the city made private on 2026-10-15; everything since comes from
 `7iz8-ecuw` (README.md, The source switch). The fact's `source_dataset` says
 which. The new feed publishes fewer columns, so its crashes have NULL
 `cpd_neighborhood`, `community_council_neighborhood`, `sna_neighborhood`,
-`zip`, road class and exact `age`, and the unit category `Unknown`. Questions
-on those describe the history only. The neighborhood questions here use the
+`zip`, road class and exact `age`. Questions on those describe the history
+only. (Its unit category was `Unknown` too until 2026-11-28, after these
+figures were taken; see M14.) The neighborhood questions here use the
 fact's own `neighborhood` column instead: the city's current SNA
 neighborhoods, filled in for both feeds, and the scheme the ML panel is built
 on.
@@ -81,7 +82,7 @@ numeric prefix of a severity code.
 | `dim_location` | `location_key` | `is_intersection`, `crash_location`, `address`; `cpd_neighborhood`, `community_council_neighborhood`, `sna_neighborhood`, `zip`, `road_class_desc` for the history only |
 | `dim_conditions` | `conditions_key` | `weather`, `light_conditions`, `is_dark`, `road_conditions`, `is_slick`, `is_adverse_weather` |
 | `dim_crash_type` | `crash_type_key` | `manner_of_crash`, `crash_severity`, `crash_severity_rank`, `is_injury_crash`, `is_fatal_crash`, `coding_era` |
-| `dim_person_profile` | `person_profile_key` | `type_of_person`, `is_motorist`, `unit_category` (history only), `gender`, `age_band`, `injury_severity`, `injury_severity_rank` |
+| `dim_person_profile` | `person_profile_key` | `type_of_person`, `is_motorist`, `unit_category`, `gender`, `age_band`, `injury_severity`, `injury_severity_rank` |
 
 Watch the values: `type_of_person` is `Driver` / `Occupant` / `Pedestrian` /
 `Unknown`, while `unit_category` spells it `Pedestrian/Skater`. Picking the
@@ -727,9 +728,10 @@ FROM (
 );
 ```
 
-`91025` — 41% of all crashes. That is a history figure: `7iz8-ecuw`
-publishes no unit type, so all of its rows share the category `Unknown` and
-none of its crashes can count here.
+`91025` — 41% of all crashes. On 2026-10-22 that was a history figure: the
+pipeline didn't load `7iz8-ecuw`'s unit type until 2026-11-28, so all of its
+rows shared the category `Unknown` and none of its crashes could count. They
+have categories now, so a rerun counts them too and comes out higher.
 
 ### M15
 
@@ -780,8 +782,8 @@ ORDER BY people DESC
 LIMIT 5;
 ```
 
-Passenger Car 31 · SUV 36 · Pickup 43. Exact age and unit category are both
-history-only, so this is an `rvmt-pkmq` answer whatever the date.
+Passenger Car 31 · SUV 36 · Pickup 43. Exact age is history-only, so this is
+an `rvmt-pkmq` answer whatever the date.
 
 `APPROX_QUANTILES(x, 2)[OFFSET(1)]` is the median: split into 2 buckets, take
 the middle boundary. For p90 use `APPROX_QUANTILES(x, 100)[OFFSET(90)]`.

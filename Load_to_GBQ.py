@@ -36,7 +36,7 @@ STAGING_COLUMNS = [
     'address', 'latitude', 'longitude', 'snaneighborhood', 'crashlocation',
     'lightconditionsprimary', 'roadconditionsprimary', 'roadcontour', 'roadsurface',
     'weather', 'mannerofcrash', 'crashseverity',
-    'typeofperson', 'gender', 'agerange', 'injuries',
+    'typeofperson', 'unittype', 'gender', 'agerange', 'injuries',
 ]
 SCHEMA = [bigquery.SchemaField(c, 'STRING') for c in STAGING_COLUMNS]
 

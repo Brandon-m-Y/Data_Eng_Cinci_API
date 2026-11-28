@@ -68,9 +68,10 @@ SET problems = ARRAY(
 
     -- 3. The feed went stale. Deltas keep succeeding against an unchanged
     -- publication, so guard 2 stays quiet while the data silently ages.
-    -- rvmt-pkmq published every 9-12 days, so 21 days was two missed
-    -- publishes. 7iz8-ecuw has published daily since 2026-10-15; tighten
-    -- this once the new reporting system's cadence (from ~2026-10-31) is known.
+    -- 7iz8-ecuw publishes most days: of the 25 publishes the loads saw from
+    -- 2026-10-16 to 11-19, 19 of the 24 gaps were about a day and the longest
+    -- was 5.0 days (11-12 to 11-17). 7 days clears that with two to spare.
+    -- (It was 21 while rvmt-pkmq published every 9-12 days.)
     SELECT FORMAT(
       'STALE FEED: socrata_updated_at has read %s for %d days. Loads are '
       || 'succeeding but the city has not published. Check the Socrata dataset.',
@@ -81,7 +82,7 @@ SET problems = ARRAY(
     FROM crashes.etl_load_log
     WHERE status = 'succeeded' AND socrata_updated_at IS NOT NULL
     HAVING MAX(SAFE.PARSE_TIMESTAMP('%Y-%m-%dT%H:%M:%E*SZ', socrata_updated_at))
-             < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 21 DAY)
+             < TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 7 DAY)
 
     UNION ALL
 

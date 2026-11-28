@@ -5,21 +5,16 @@ lives in README.md under "Design decisions"; the audits are in AUDIT.md.
 
 ## Watch
 
-- **What CPD's new reporting system left open** (first published
-  2026-11-09; the labels and report versions it broke are fixed, see
-  OPERATIONS.md, *The new reporting system*):
-  - Section 6's coverage check doesn't cover manner of crash or light
-    conditions, which is why 54.9% Unknown went unnoticed for weeks. Add
-    them.
-  - `persons_per_crash` for new-system crashes was 2.05 against an expected
-    ~1.99, measured before superseded versions were dropped. Recheck after
-    the reprocess.
-  - The feed now publishes `unittype`, in two label styles
-    (`01 - Passenger Car`, `PASSENGER_CAR`). `unit_category` is still
-    Unknown for every `7iz8-ecuw` row.
-  - Cadence: it published most days from 11-09, skipped 11-13 to 11-16,
-    then stopped after 11-19. Watchdog guard 3 (21 days) won't flag a stall
-    like that for weeks. Tighten it once the cadence settles.
+- **The new reporting system publishes no ages.** Every new-system row has
+  `agerange = 'Unknown'` (7,856) or blank (32), measured 2026-11-28; the
+  old system's rows from May to August 2026 were 14% Unknown. Nothing to map: `age_range` is
+  Unknown for every crash since 2026-08-25, so age breakdowns and any age
+  feature stop there. Watch whether CPD starts filling it.
+- **Watchdog guard 4 is still sized for the changeover.** Its 60 days was
+  set when the publication lag looked like 39 days; that was CPD changing
+  reporting systems, and the new one runs about a day behind (see the ML
+  lag item). Guard 3 went from 21 days to 7 on 2026-11-28. Tighten guard 4
+  once the new system has published steadily for a few weeks.
 
 - **Crash churn against the deletion cap.** Each publish re-keys a handful of
   `instanceid`s, which a load sees as that many removed and as many added:

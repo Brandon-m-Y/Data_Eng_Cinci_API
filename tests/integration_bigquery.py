@@ -13,7 +13,7 @@ offline suite. In PowerShell:
 It also runs outside the image (python tests/integration_bigquery.py) when
 the credentials and .env are in place.
 
-Takes about 35 minutes and runs 69 checks: most of the time is the five
+Takes about 35 minutes and runs 70 checks: most of the time is the five
 Socrata extracts, four delta windows and one full history. (Against a clone
 whose history has no neighborhoods yet, as before the 2026-10-15 source
 switch, the first delta runs as a full load instead.) Every load is checked
@@ -187,8 +187,10 @@ def main():
           and labels['history'] > 0, str(labels))
     stg_cols = {r['column_name'] for r in q(
         f"SELECT column_name FROM {T}.INFORMATION_SCHEMA.COLUMNS WHERE table_name = 'stg_crash_person'")}
+    # unittype is added by setup's migration when the clone predates it
     check('setup: staging has the 7iz8-ecuw shape',
-          {'reportnumber', 'agerange', 'snaneighborhood'} <= stg_cols and 'instanceid' not in stg_cols,
+          {'reportnumber', 'agerange', 'snaneighborhood', 'unittype'} <= stg_cols
+          and 'instanceid' not in stg_cols,
           str(sorted(stg_cols)))
     history = history_fingerprint()
     check('setup: labelling added no rows', fact_state()['n_rows'] == history_rows_before)
@@ -555,6 +557,17 @@ def main():
           f"owned {owned_crashes()}; fact before {before}, after {fact_state()}")
     check('history: untouched by --full --reprocess', history_fingerprint() == history,
           f'{history} -> {history_fingerprint()}')
+
+    # Unit type reaches the fact: staging carries it, and every row whose
+    # published unit type isn't itself unknown gets a real category.
+    units = q(f"""SELECT COUNTIF(p.unit_type_raw IS NOT NULL)                         AS typed,
+                         COUNTIF(p.unit_category = 'Unknown' AND p.unit_type_raw IS NOT NULL
+                                 AND NOT REGEXP_CONTAINS(UPPER(p.unit_type_raw), r'UNKNOWN')) AS unmapped,
+                         COUNT(*)                                                       AS owned_rows
+                  FROM {T}.fact_crash_person f JOIN {T}.dim_person_profile p USING (person_profile_key)
+                  WHERE f.source_dataset = '7iz8-ecuw'""")[0]
+    check('reprocess: 7iz8-ecuw rows carry their unit type and a category for it',
+          units['typed'] > 0.9 * units['owned_rows'] and units['unmapped'] == 0, str(units))
 
     # The history got its distances before it froze (2026-10-01), and the
     # reprocess has just rewritten every 7iz8-ecuw crash, so every row with

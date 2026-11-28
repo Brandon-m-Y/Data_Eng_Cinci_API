@@ -94,11 +94,19 @@ conditions key changes only on the 496 `Dawn Dusk` person rows; no crash
 type, person or location key changes; and every natural key still has one
 set of attributes.
 
-### Rollout (pending)
+### Rollout (done 2026-11-28)
+
+`crash-etl-full-d5ng7` (`--full --reprocess`, 208 s) rewrote all 4,159
+`7iz8-ecuw` crashes and removed the 44 superseded versions; the
+integration suite had passed 69/69 first, its own first delta removing the
+same 44. Afterwards new-system crashes showed 3.0% Unknown manner of crash,
+`Dawn Dusk` split 226 Dawn and 270 Dusk with every row on the side its
+crash time gives, no report number under two versions, and the history
+fingerprint unchanged at 433,160 rows.
 
 The crash hash covers raw values, so an ordinary load leaves existing
-crashes and dimension members on the old logic. Until step 3 runs, new
-crashes get the new logic and existing ones keep the old.
+crashes and dimension members on the old logic; step 3 is what moves them.
+The steps are kept for the next change to the cleaning view.
 
 1. Run the integration suite: `python tests/integration_bigquery.py`.
 2. Push to `main`. CI runs the offline suite and repoints both jobs.
@@ -111,6 +119,51 @@ crashes get the new logic and existing ones keep the old.
    still has 433,160 `rvmt-pkmq` rows. New-system crashes (`crash_date >
    '2026-08-24'`) show about 3% Unknown manner of crash, Dawn and Dusk both
    present, and no report number under two versions.
+
+### The follow-up: unit type, coverage checks, guard 3
+
+What that rollout left open, settled the same day:
+
+- **Unit type is loaded.** The feed added `unittype` after the switch, in
+  the history's title case (`06 - Sport Utility Vehicle`) and the new
+  system's `PASSENGER_CAR` / `SUV`. Staging carries it (setup adds the
+  column to an existing table), and the cleaning view maps it with the
+  history's category ladder plus three new spellings. Checked against the
+  deployed view on the staged 11-19 publish: all 8,538 owned rows map; only
+  the unit type, `row_json` and `person_profile_nk` change; new-system rows
+  are 3.2% Unknown, nearly all the feed's own `UNKNOWN_HIT_SKIP`; the driver
+  dedupe keeps the same 8,536 rows. Every person-profile key with a unit
+  type changes, so those members are new and the old ones are left
+  orphaned. `unittype` is in the crash hash, so every crash looks changed
+  once.
+- **Section 6's coverage check covers manner, light and unit category.**
+  Each lists the raw labels that fell through its ladder, skipping labels
+  that say Unknown or Other themselves, so healthy is no rows. It would
+  have shown `Rear End` and the rest on the first new-system load.
+- **People per crash wasn't a fault.** The 2.049 was measured against the
+  history's average, but that average drifts by year: about 1.92 through
+  2021 and 2.03 from 2023. The same feed's 2024–2026 crashes from the old
+  system run 2.041 after the same dedupe, with drivers, occupants and units
+  per crash all within 0.01.
+- **Watchdog guard 3 is 7 days, not 21.** From 10-16 to 11-19 the feed
+  published 25 times, 19 of 24 gaps about a day, the longest 5.0 days.
+  The feed has not published since 11-19, so the first run after
+  installing it mails STALE FEED, and it keeps mailing daily until the
+  city publishes.
+
+Rollout, the same steps as above plus the watchdog:
+
+1. `python tests/integration_bigquery.py` (70 checks).
+2. Push to `main`.
+3. `gcloud run jobs execute crash-etl-full --region=us-east1 --args="--full,--reprocess" --wait`.
+   Until this runs, scheduled loads stage `unittype` but the deployed view
+   ignores it, so nothing changes.
+4. `python deploy/create_watchdog.py --update --as-me`, then
+   `python deploy/create_watchdog.py` to confirm no drift.
+5. Check: `crashes_changed` is every owned crash, `crashes_removed` about
+   0, the history fingerprint unchanged at 433,160 rows, new-system rows
+   with a real `unit_category`, and Section 6's coverage listing only the
+   `agerange` baseline.
 
 ---
 
@@ -299,7 +352,7 @@ alert** — there is no extra state to maintain.
 |---|---|---|
 | Stuck lock | `etl_lease` held over 2 hours | An owner that died with an unresolved job |
 | No recent load | No `succeeded` row in 24 hours | Crashed job, bad deploy, revoked permission |
-| Stale feed | `socrata_updated_at` unchanged 21 days | The city stopped publishing |
+| Stale feed | `socrata_updated_at` unchanged 7 days | The city stopped publishing |
 | Data not advancing | Newest `crash_date` over 60 days old | The feed republishes but adds no crash days |
 
 The threshold is **24** hours, not 36, because the check runs once a day after
@@ -530,8 +583,6 @@ things it added have been proven rather than assumed: the alert has fired
 and delivered, and the deploy job has built and repointed twice. The local
 key is destroyed.
 
-- **Finish the new-reporting-system rollout** (steps 2 to 4 of
-  [The new reporting system](#the-new-reporting-system-2026-11)).
 - Optional: disable `cinci-crash-etl`, now that it is keyless and unused.
 
 Open work beyond deployment is in [TODO.md](TODO.md).

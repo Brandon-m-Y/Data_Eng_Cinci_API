@@ -35,8 +35,8 @@
 --                block address, so they are different crashes, not re-keyed
 --                ones.
 -- 7iz8-ecuw publishes fewer columns. Its crashes carry NULL for zip,
--- community council, CPD neighborhood, road class, unit type, severity id
--- and exact age; the cleaning view (Section 1) maps the rest.
+-- community council, CPD neighborhood, road class, severity id and exact
+-- age; the cleaning view (Section 1) maps the rest.
 --
 -- GRAIN: one row per PERSON/UNIT involved in one crash.
 -- Measured on 7iz8-ecuw (449,817 rows, 2026-10-15):
@@ -61,8 +61,8 @@
 --                    none->fatal
 --   crashseverityid  '1','2','3' (old) alongside '201901'..'201905' (new)
 --                    (rvmt-pkmq only; 7iz8-ecuw dates the era instead)
---   unittype         '03 - MID SIZE' (old) vs '03 - SPORT UTILITY VEHICLE' (new)
---                    (rvmt-pkmq only)
+--   unittype         '03 - MID SIZE' (old) vs '03 - SPORT UTILITY VEHICLE' (new);
+--                    CPD's 2026-11 reporting system drops the code: 'SUV'
 -- So every dimension is keyed on the RAW string and carries a canonical
 -- attribute that reconciles the eras. Group by the canonical column; never
 -- order by the raw prefix.
@@ -103,6 +103,7 @@ CREATE TABLE IF NOT EXISTS crashes.stg_crash_person (
   mannerofcrash                   STRING,
   crashseverity                   STRING,   -- label only, no code: 'Property Damage Only'
   typeofperson                    STRING,
+  unittype                        STRING,   -- the unit's vehicle type, on every person row in it
   gender                          STRING,
   agerange                        STRING,   -- '15 or Under', '16-19', ... '75+', 'Unknown'
   injuries                        STRING
@@ -329,6 +330,15 @@ IF (SELECT COUNT(*) FROM crashes.INFORMATION_SCHEMA.COLUMNS
     ADD COLUMN IF NOT EXISTS neighborhood   STRING;
 END IF;
 
+-- Staging gained unittype on 2026-11-28. A load's WRITE_TRUNCATE replaces
+-- staging's schema with Load_to_GBQ's, but setup runs before the load
+-- (--reprocess implies --setup), and the view below reads s.unittype, so
+-- staging must already have the column when the view is created.
+IF NOT EXISTS (SELECT 1 FROM crashes.INFORMATION_SCHEMA.COLUMNS
+               WHERE table_name = 'stg_crash_person' AND column_name = 'unittype') THEN
+  ALTER TABLE crashes.stg_crash_person ADD COLUMN IF NOT EXISTS unittype STRING;
+END IF;
+
 -- Label the history. Section 5 sets source_dataset on every row it inserts,
 -- so a row without one predates the column and came from rvmt-pkmq. Its
 -- age_range comes from the exact age only that feed published, cut at
@@ -408,8 +418,10 @@ typed AS (
     -- ones the publisher regenerates. Built from the staging columns before
     -- any cast or cleanup, so it changes only when the published content
     -- does. Changing its fields or their order makes every 7iz8-ecuw crash
-    -- look changed once. The history's stored hashes came from rvmt-pkmq's
-    -- columns and are never compared again.
+    -- look changed once (unittype joined on 2026-11-28, and the --full
+    -- --reprocess that installed it rewrote every crash anyway). The
+    -- history's stored hashes came from rvmt-pkmq's columns and are never
+    -- compared again.
     --
     -- Excluded, and why:
     --   :id, :version, :created_at, :updated_at  Socrata system fields, new
@@ -433,7 +445,7 @@ typed AS (
     TO_JSON_STRING(STRUCT(
       reportnumber, unitno, eventdate, reportdate, address, snaneighborhood, crashlocation,
       lightconditionsprimary, roadconditionsprimary, roadcontour, roadsurface, weather,
-      mannerofcrash, crashseverity, typeofperson, gender, agerange, injuries
+      mannerofcrash, crashseverity, typeofperson, unittype, gender, agerange, injuries
     )) AS row_json,
     socrata_id,
     socrata_version,
@@ -445,11 +457,11 @@ typed AS (
     SAFE_CAST(eventdate  AS DATETIME)           AS crash_datetime,
     SAFE_CAST(reportdate AS DATETIME)           AS reported_datetime,
 
-    -- Raw coded columns: stable natural keys and the audit trail. The two
-    -- this feed doesn't publish are NULL under the names the dimensions use.
+    -- Raw coded columns: stable natural keys and the audit trail. The one
+    -- this feed doesn't publish is NULL under the name the dimension uses.
     lightconditionsprimary, roadconditionsprimary, roadcontour, roadsurface, weather,
     mannerofcrash, crashseverity, CAST(NULL AS STRING) AS crashseverityid, crashlocation,
-    typeofperson, CAST(NULL AS STRING) AS unittype, gender, injuries,
+    typeofperson, unittype, gender, injuries,
 
     -- Labels with the leading code stripped ('3 - DUSK' -> 'DUSK'). Regex on
     -- the prefix rather than SPLIT(x, ' - '), because some labels contain
@@ -467,7 +479,10 @@ typed AS (
                               r'[\s,-]+', ' ')))                         AS manner_lbl,
     UPPER(TRIM(REGEXP_REPLACE(crashseverity,          r'^\s*\d+\s*-\s*', ''))) AS severity_lbl,
     UPPER(TRIM(REGEXP_REPLACE(crashlocation,          r'^\s*\d+\s*-\s*', ''))) AS crashloc_lbl,
-    CAST(NULL AS STRING)                                                         AS unit_lbl,
+    -- Three styles: '06 - Sport Utility Vehicle' and '03 - Mid Size' (the two
+    -- Ohio eras), and the new reporting system's 'PASSENGER_CAR', whose
+    -- underscores read as spaces.
+    UPPER(TRIM(REPLACE(REGEXP_REPLACE(unittype, r'^\s*\d+\s*-\s*', ''), '_', ' '))) AS unit_lbl,
     UPPER(TRIM(REGEXP_REPLACE(injuries,               r'^\s*\d+\s*-\s*', ''))) AS injury_lbl,
     UPPER(TRIM(REGEXP_REPLACE(typeofperson,           r'^\s*[A-Z]\s*-\s*', ''))) AS person_lbl,
     UPPER(TRIM(REGEXP_REPLACE(gender,                 r'^\s*[A-Z]\s*-\s*', ''))) AS gender_lbl,
@@ -646,9 +661,41 @@ canonical AS (
       ELSE 'Unknown'
     END AS type_of_person,
 
-    -- 7iz8-ecuw publishes no unit type. The history's members keep the
-    -- categories rvmt-pkmq's labels gave them (SUV, Pickup, Bicycle, ...).
-    'Unknown' AS unit_category,
+    -- The ladder rvmt-pkmq's members were built with, plus the new reporting
+    -- system's spellings ('SUV', 'PASSENGER VAN', 'OTHER NON MOTORIST'). Order
+    -- matters: vans before cars, mopeds before bicycles. A train, motorhome,
+    -- ATV, golf cart, limo, snowmobile, farm equipment or animal is Other,
+    -- as in the history; Section 6 lists any other label that lands there.
+    CASE
+      WHEN unit_lbl IS NULL OR unit_lbl = ''           THEN 'Unknown'
+      WHEN unit_lbl LIKE '%SPORT UTILITY%'
+        OR unit_lbl = 'SUV'                            THEN 'SUV'
+      WHEN unit_lbl LIKE 'PICK%'                       THEN 'Pickup'
+      WHEN unit_lbl LIKE '%MINIVAN%'
+        OR unit_lbl LIKE 'VAN%'
+        OR unit_lbl LIKE 'CARGO VAN%'
+        OR unit_lbl LIKE 'PASSENGER VAN%'              THEN 'Van'
+      WHEN unit_lbl LIKE 'BUS%'                        THEN 'Bus'
+      WHEN unit_lbl LIKE '%SEMI%'
+        OR unit_lbl LIKE 'TRACTOR%'                    -- TRACTOR/DOUBLES, TRACTOR/TRIPLES
+        OR unit_lbl LIKE '%TRUCK%'
+        OR unit_lbl LIKE '%HEAVY%'                     THEN 'Truck/Heavy'
+      WHEN unit_lbl LIKE 'MOTORCYCLE%'
+        OR unit_lbl LIKE 'MOPED%'
+        OR unit_lbl LIKE 'MOTORIZED BICYCLE%'
+        OR unit_lbl LIKE 'AUTOCYCLE%'                  THEN 'Motorcycle/Moped'
+      WHEN unit_lbl LIKE 'BICYCLE%'                    THEN 'Bicycle'
+      WHEN unit_lbl LIKE 'PEDESTRIAN%'                 THEN 'Pedestrian/Skater'
+      WHEN unit_lbl LIKE '%NON%MOTORIST%'
+        OR unit_lbl LIKE 'WHEELCHAIR%'                 THEN 'Other Non-Motorist'
+      WHEN unit_lbl LIKE 'PASSENGER CAR%'
+        OR unit_lbl LIKE '%COMPACT%'
+        OR unit_lbl LIKE 'MID SIZE%'
+        OR unit_lbl LIKE 'FULL SIZE%'
+        OR unit_lbl LIKE '%PASSENGER VEHICLE%'         THEN 'Passenger Car'
+      WHEN unit_lbl LIKE 'UNKNOWN%'                    THEN 'Unknown'
+      ELSE 'Other'
+    END AS unit_category,
 
     -- 'M - MALE' and bare 'MALE' both occur
     CASE
@@ -933,7 +980,7 @@ ASSERT NOT EXISTS (
     IFNULL(lightconditionsprimary, ''), IFNULL(roadconditionsprimary, ''),
     IFNULL(roadcontour, ''), IFNULL(roadsurface, ''), IFNULL(weather, ''),
     IFNULL(mannerofcrash, ''), IFNULL(crashseverity, ''),
-    IFNULL(typeofperson, ''), IFNULL(gender, ''), IFNULL(injuries, ''),
+    IFNULL(typeofperson, ''), IFNULL(unittype, ''), IFNULL(gender, ''), IFNULL(injuries, ''),
     IFNULL(address, ''), IFNULL(crashlocation, '')), r'[|~]')
 ) AS 'A natural-key value contains | or ~, which would make dimension keys ambiguous. Switch the keys to TO_JSON_STRING before loading.';
 
@@ -1298,9 +1345,10 @@ DECLARE cbd_lat FLOAT64 DEFAULT  39.1011;
 -- rvmt-pkmq. Measured 2026-10-15 over each whole feed: dropping repeated
 -- drivers brings drivers per crash from 1.801 to 1.759 (rvmt-pkmq: 1.739),
 -- and 12,789 units published with two or more drivers fall to 4,341.
--- Occupants and pedestrians are kept as published: with no exact age or
--- unit type, two real passengers can look identical, and dropping their
--- repeats would leave 7% fewer occupants than rvmt-pkmq had.
+-- Occupants and pedestrians are kept as published: with no exact age, two
+-- real passengers of one unit can look identical (unit type is the unit's,
+-- so it doesn't tell them apart), and dropping their repeats would leave 7%
+-- fewer occupants than rvmt-pkmq had.
 CREATE TEMP TABLE stg_clean AS
 WITH one_per_id AS (
   SELECT *
@@ -1580,11 +1628,14 @@ SELECT COUNTIF(crash_date_key     = 19000101) AS unknown_crash_dates,
        COUNTIF(person_profile_key = -1)       AS unknown_person_profiles
 FROM crashes.fact_crash_person;
 
--- Grain, per source. persons_per_crash sits near 1.96 for rvmt-pkmq and
--- should sit near 1.99 for 7iz8-ecuw (2.03 published, less the repeated
--- drivers Section 5 drops); near 1.0 means staging was deduped on the crash
--- key upstream. multi_date_crashes counts crashes whose person rows carry
--- different crash dates: deltas defer them to full loads (Section 5) and the
+-- Grain, per source. persons_per_crash follows the year more than the feed:
+-- rvmt-pkmq's 1.957 averages ~1.92 a year through 2021 and ~2.03 from 2023
+-- on. 7iz8-ecuw's crashes are nearly all from late 2026, so expect 2.0-2.1
+-- (2.052 on 2026-11-28; the same feed's 2024-2026 crashes from the old
+-- system run 2.041 after the same dedupe, months ranging 1.94-2.11). Near
+-- 1.0 means staging was deduped on the crash key upstream.
+-- multi_date_crashes counts crashes whose person rows carry different
+-- crash dates: deltas defer them to full loads (Section 5) and the
 -- ML panel places them by their latest date. repeated_socrata_ids should be
 -- 0, though :id alone proves little here, since each republish regenerates
 -- it. For the history, crashes_without_neighborhood should be 332 (the
@@ -1621,9 +1672,12 @@ FROM crashes.fact_crash_person
 GROUP BY source_dataset
 ORDER BY source_dataset;
 
--- Canonicalization coverage. A growing count here means the feed introduced
--- a label the cleaning view's CASE ladders don't recognize. (Unit type isn't
--- here: 7iz8-ecuw doesn't publish one, so its count could never move.)
+-- Canonicalization coverage: labels the cleaning view's CASE ladders don't
+-- recognize. Healthy is no rows. A row means the feed introduced a label;
+-- add it to the ladder and --reprocess. The last four list the raw label
+-- itself, skipping labels that say Unknown or Other in their own words.
+-- Before the manner and light checks, CPD's new reporting system put 54.9%
+-- of its rows in manner Unknown for weeks unnoticed (fixed 2026-11-28).
 SELECT 'injury_severity' AS attribute, p.injury_severity AS value, COUNT(*) AS n
 FROM crashes.fact_crash_person f JOIN crashes.dim_person_profile p USING (person_profile_key)
 WHERE p.injury_severity = 'Unknown' AND p.injury_severity_raw IS NOT NULL
@@ -1633,6 +1687,28 @@ SELECT 'crash_severity', ct.crash_severity, COUNT(*)
 FROM crashes.fact_crash_person f JOIN crashes.dim_crash_type ct USING (crash_type_key)
 WHERE ct.crash_severity = 'Unknown' AND ct.crash_severity_raw IS NOT NULL
 GROUP BY ct.crash_severity
+UNION ALL
+-- Manner's ladder falls through to Unknown.
+SELECT 'manner_of_crash', ct.manner_of_crash_raw, COUNT(*)
+FROM crashes.fact_crash_person f JOIN crashes.dim_crash_type ct USING (crash_type_key)
+WHERE ct.manner_of_crash = 'Unknown'
+  AND NOT REGEXP_CONTAINS(UPPER(ct.manner_of_crash_raw), r'UNKNOWN')
+GROUP BY ct.manner_of_crash_raw
+UNION ALL
+-- Light's falls through to Other.
+SELECT 'light_conditions', dc.light_conditions_raw, COUNT(*)
+FROM crashes.fact_crash_person f JOIN crashes.dim_conditions dc USING (conditions_key)
+WHERE dc.light_conditions = 'Other'
+  AND NOT REGEXP_CONTAINS(UPPER(dc.light_conditions_raw), r'OTHER')
+GROUP BY dc.light_conditions_raw
+UNION ALL
+-- Unit type's falls through to Other, where the vehicles the ladder files
+-- as Other on purpose also land; those are skipped by name.
+SELECT 'unit_category', p.unit_type_raw, COUNT(*)
+FROM crashes.fact_crash_person f JOIN crashes.dim_person_profile p USING (person_profile_key)
+WHERE p.unit_category = 'Other'
+  AND NOT REGEXP_CONTAINS(p.unit_type, r'^(OTHER|TRAIN|MOTORHOME|ATV|ALL TERRAIN|GOLF CART|SNOWMOBILE|LIMO|FARM|ANIMAL)')
+GROUP BY p.unit_type_raw
 UNION ALL
 -- The raw label isn't kept past staging, so unrecognized age ranges are
 -- listed from the extract this load staged.

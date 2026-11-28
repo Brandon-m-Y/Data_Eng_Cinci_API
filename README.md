@@ -151,18 +151,22 @@ How each column carries over, measured on the 220,957 crashes in both feeds:
 | `crash_severity` | `5 - PROPERTY DAMAGE ONLY` | `Property Damage Only` (no code) | direct, plus one rule: `Nonfatal Injury` → *Injury (Severity Unspecified)* |
 | `coding_era` | from `crashseverityid` | — | from the crash date (the 2019 switch was a clean cutover) |
 | type of person, gender, injuries | coded | same codes, title case | direct |
+| unit type, `unit_category` | `unittype`, coded | `unittype`, added after the switch: title case for the history, `PASSENGER_CAR`, `SUV` from the new reporting system | the same category ladder, underscores read as spaces (loaded since 2026-11-28; until then every new crash was *Unknown*) |
 | `age` | exact | `agerange` | NULL; `age_range` from the published range |
 | `age_range` (new) | from exact age | `agerange` | the one age band both share: `00-15`, `16-19`, `20-24`, `25-34` … `75+` |
 | `neighborhood` (new) | — | `snaneighborhood` | the city's current SNA names, filled for the history by report number |
-| `zip`, `community_council_neighborhood`, `cpd_neighborhood`, `sna_neighborhood`, road class, unit type, `crashseverityid` | published | — | NULL |
+| `zip`, `community_council_neighborhood`, `cpd_neighborhood`, `sna_neighborhood`, road class, `crashseverityid` | published | — | NULL |
 
 Two differences in grain. The new feed repeats 2.6–4.5% of its rows exactly
 in every year (0.4% in the old one), including 12,789 vehicles with two or
 more identical drivers. A repeated **driver** row is loaded once — a vehicle
 has one driver — which brings drivers per crash to 1.759 against the old
 feed's 1.739. Repeated occupants and pedestrians are kept, since without an
-exact age or vehicle type two real passengers can look identical, and
+exact age two real passengers of one vehicle can look identical, and
 dropping them would leave 7% fewer occupants than the old feed had.
+People per crash follows the year more than the feed: the history averages
+1.957, but ran about 1.92 a year through 2021 and 2.03 from 2023, and the
+new reporting system's 2.049 sits with the recent years.
 
 Its values are title case where the old feed's were upper case, so new
 crashes get dimension members of their own; the canonical columns line up
@@ -306,9 +310,9 @@ BigQuery dataset `crashes` in `us-east1`:
   their neighborhood, and every history row checked identical to the
   `crashes_archive_rvmt` backup afterwards. Loads then found nothing new
   until the police department's new reporting system first published, and
-  the 2026-11-10 delta loaded 3,310 crashes. That system's labels and
-  versioned report numbers need a cleaning-view change and a
-  `--full --reprocess`: [OPERATIONS.md](OPERATIONS.md), *The new reporting
+  the 2026-11-10 delta loaded 3,310 crashes. That system's new labels and
+  versioned report numbers were mapped on 2026-11-28 and every new-feed
+  crash reprocessed: [OPERATIONS.md](OPERATIONS.md), *The new reporting
   system*.
 - **ML:** the panel is built and validated, and carries its forecast label.
   External features (weather, AADT, population) and model training are not
@@ -324,8 +328,8 @@ the integration suite**, and a stuck lease has never been recovered for
 real.
 
 **Verified behavior.** The whole suite runs against a fresh clone of
-production (`tests/integration_bigquery.py`, 69 checks since the 2026-10-15
-source switch; last fully green 2026-10-01, at 56), so these are observed,
+production (`tests/integration_bigquery.py`, 70 checks; last fully green
+2026-11-28), so these are observed,
 not intended:
 
 - **Rerun:** a second `--delta` or `--full` over unchanged data is a no-op --
@@ -650,12 +654,12 @@ Job settings, as deployed:
     the newest success is normally ~4 hours old and a single failed load puts
     it at ~28 — caught the same morning. A 36-hour threshold would miss it
     until the next day.
-  - `socrata_updated_at` unchanged for 21 days, which means the city stopped
+  - `socrata_updated_at` unchanged for 7 days, which means the city stopped
     publishing. Deltas keep succeeding against an unchanged publication, so
-    the other guards stay quiet while the data ages. `rvmt-pkmq` published 9,
-    12 and 1 days apart, making 21 days a safe two missed publishes.
-    `7iz8-ecuw` has published daily since the switch; the threshold can
-    tighten once the new reporting system's cadence is known.
+    the other guards stay quiet while the data ages. `7iz8-ecuw` publishes
+    most days: from 2026-10-16 to 11-19, 19 of 24 gaps were about a day and
+    the longest was 5.0 days. (It was 21 days while `rvmt-pkmq` published
+    9, 12 and 1 days apart.)
   - Newest `crash_date` more than 60 days old, which means the feed is
     republishing without adding crash days. Not redundant with the guard
     above: on 2026-10-02 a fresh publish arrived, changed the stamp,
@@ -1125,7 +1129,7 @@ feed:
 | `Run_Pipeline.py`               | Orchestration and CLI. Holds the lease, runs the SQL section by section, passes query parameters and records the outcome.                                                                                                                                |
 | `tests/test_regressions.py`     | Offline tests (no credentials or network): extraction checks, staging schema, config and rendering, label grammar, CLI rules.`python -m unittest discover -s tests`                                                                                    |
 | `tests/test_lock_safety.py`     | Offline tests for the writer lock: acquisition, outcome tracking, and the takeover attempts that must fail. Same runner.                                                                                                                                 |
-| `tests/integration_bigquery.py` | End-to-end test on a throwaway clone of the dataset: 69 checks, about 35 minutes, needs credentials. Run command in its docstring.                                                                                                                       |
+| `tests/integration_bigquery.py` | End-to-end test on a throwaway clone of the dataset: 70 checks, about 35 minutes, needs credentials. Run command in its docstring.                                                                                                                       |
 | `DEPLOY.md`                     | Step-by-step Cloud Run deployment: every command in order, each with a verification. The design behind it is in[Deployment](#deployment).                                                                                                                 |
 | `OPERATIONS.md`                 | How the deployed pipeline behaves: what triggers it (Cloud Scheduler, not GitHub), what happens inside a run, the resource inventory, what is verified vs assumed, and the gotchas found while deploying it.                                             |
 | `deploy/watchdog.sql`           | Daily health check (14:00 UTC) run as a BigQuery scheduled query. Four guards: a stuck lease, a stalled pipeline, a stale feed, and a feed that republishes without advancing. A tripped guard fails the run, and the failed run is what sends the mail. |

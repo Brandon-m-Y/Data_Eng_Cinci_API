@@ -45,7 +45,7 @@ COLUMNS = [
     'address', 'latitude', 'longitude', 'snaneighborhood', 'crashlocation',
     'lightconditionsprimary', 'roadconditionsprimary', 'roadcontour', 'roadsurface',
     'weather', 'mannerofcrash', 'crashseverity',
-    'typeofperson', 'gender', 'agerange', 'injuries',
+    'typeofperson', 'unittype', 'gender', 'agerange', 'injuries',
 ]
 
 

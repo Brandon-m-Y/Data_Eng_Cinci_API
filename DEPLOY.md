@@ -305,7 +305,7 @@ failure *is* the alert — there is no extra state to keep.
 |---|---|---|
 | Stuck lock | `etl_lease` held over 2 hours | An owner that died with an unresolved job |
 | No recent load | No `succeeded` row in 24 hours | Crashed job, bad deploy, revoked permission |
-| Stale feed | `socrata_updated_at` unchanged 21 days | The city stopped publishing |
+| Stale feed | `socrata_updated_at` unchanged 7 days | The city stopped publishing |
 | Data not advancing | Newest `crash_date` over 60 days old | The feed republishes but adds no crash days |
 
 The last two are not redundant. A publish can change the stamp while adding
