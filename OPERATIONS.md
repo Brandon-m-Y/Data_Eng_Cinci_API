@@ -120,9 +120,15 @@ The steps are kept for the next change to the cleaning view.
    '2026-08-24'`) show about 3% Unknown manner of crash, Dawn and Dusk both
    present, and no report number under two versions.
 
-### The follow-up: unit type, coverage checks, guard 3
+### The follow-up: unit type, coverage checks, guard 3 (done 2026-11-28)
 
-What that rollout left open, settled the same day:
+What that rollout left open, settled the same day and rolled out as
+`65aa41f`. `crash-etl-full-gzwbj` (`--full --reprocess`, 219 s) rewrote all
+4,159 owned crashes with 0 removed or deferred; the history fingerprint is
+unchanged at 433,160 rows; new-system rows are 3.2% Unknown unit category;
+Section 6's coverage lists only the `agerange` baseline (361 staged rows
+with none); the watchdog was updated with no other drift, and a hand run
+of it raised STALE FEED at 8 days, the only guard tripped.
 
 - **Unit type is loaded.** The feed added `unittype` after the switch, in
   the history's title case (`06 - Sport Utility Vehicle`) and the new
@@ -151,7 +157,9 @@ What that rollout left open, settled the same day:
   installing it mails STALE FEED, and it keeps mailing daily until the
   city publishes.
 
-Rollout, the same steps as above plus the watchdog:
+Rollout, the same steps as above plus the watchdog. `create_watchdog.py`
+needs `pip install google-cloud-bigquery-datatransfer`, which isn't in the
+requirements files:
 
 1. `python tests/integration_bigquery.py` (70 checks).
 2. Push to `main`.

@@ -310,10 +310,11 @@ BigQuery dataset `crashes` in `us-east1`:
   their neighborhood, and every history row checked identical to the
   `crashes_archive_rvmt` backup afterwards. Loads then found nothing new
   until the police department's new reporting system first published, and
-  the 2026-11-10 delta loaded 3,310 crashes. That system's new labels and
-  versioned report numbers were mapped on 2026-11-28 and every new-feed
-  crash reprocessed: [OPERATIONS.md](OPERATIONS.md), *The new reporting
-  system*.
+  the 2026-11-10 delta loaded 3,310 crashes. That system's new labels,
+  versioned report numbers and unit types were mapped on 2026-11-28 and
+  every new-feed crash reprocessed: [OPERATIONS.md](OPERATIONS.md), *The
+  new reporting system*. The feed has not published since 2026-11-19, so
+  the watchdog's stale-feed guard (7 days) mails daily until it does.
 - **ML:** the panel is built and validated, and carries its forecast label.
   External features (weather, AADT, population) and model training are not
   started. The measured 39-day publication lag makes this harder than first
