@@ -373,6 +373,17 @@ END IF;
 -- join, not NOT EXISTS: Sections 4 and 5 put their own subqueries and window
 -- functions on top of this view, and BigQuery refuses a correlated subquery
 -- it can't de-correlate in some of those compositions.
+--
+-- It also returns only the latest version of a report. CPD's new reporting
+-- system (from ~2026-11-09) numbers reports '265013198-1', and a revised
+-- report arrives as '-2' next to the '-1' rather than replacing it. Measured
+-- 2026-11-28: 43 of 3,815 report numbers had two versions, every pair with
+-- the same report date and all but one with the same event time; 32 were
+-- exact copies, and the rest revised injuries or severity, added people, or
+-- corrected the address or manner. A superseded version drops out here, so
+-- Section 5 removes it from the fact as it would any crash the feed dropped.
+-- A delta only sees the versions inside its window; the weekly full load
+-- settles a revision whose event date moved across the window start.
 CREATE OR REPLACE VIEW crashes.vw_stg_crash_person_clean AS
 WITH owned AS (
   SELECT
@@ -384,6 +395,12 @@ WITH owned AS (
     WHERE source_dataset = 'rvmt-pkmq'
   ) h ON h.localreportno = s.reportnumber
   WHERE h.localreportno IS NULL
+  -- Report numbers without a '-N' version (every one before the new system)
+  -- are kept as they are.
+  QUALIFY REGEXP_EXTRACT(s.reportnumber, r'^(\d+)-\d+$') IS NULL
+       OR SAFE_CAST(REGEXP_EXTRACT(s.reportnumber, r'-(\d+)$') AS INT64)
+          = MAX(SAFE_CAST(REGEXP_EXTRACT(s.reportnumber, r'-(\d+)$') AS INT64))
+              OVER (PARTITION BY REGEXP_EXTRACT(s.reportnumber, r'^(\d+)-\d+$'))
 ),
 typed AS (
   SELECT
@@ -443,7 +460,11 @@ typed AS (
     UPPER(TRIM(REGEXP_REPLACE(roadcontour,            r'^\s*\d+\s*-\s*', ''))) AS contour_lbl,
     UPPER(TRIM(REGEXP_REPLACE(roadsurface,            r'^\s*\d+\s*-\s*', ''))) AS surface_lbl,
     UPPER(TRIM(REGEXP_REPLACE(weather,                r'^\s*\d+\s*-\s*', ''))) AS weather_lbl,
-    UPPER(TRIM(REGEXP_REPLACE(mannerofcrash,          r'^\s*\d+\s*-\s*', ''))) AS manner_lbl,
+    -- Punctuation collapses to one space: CPD's new reporting system (from
+    -- ~2026-11-09) writes 'Rear End', 'Sideswipe Same', 'Head On' where the
+    -- old one wrote '2 - Rear-end', '7 - Sideswipe, Same Direction'.
+    UPPER(TRIM(REGEXP_REPLACE(REGEXP_REPLACE(mannerofcrash, r'^\s*\d+\s*-\s*', ''),
+                              r'[\s,-]+', ' ')))                         AS manner_lbl,
     UPPER(TRIM(REGEXP_REPLACE(crashseverity,          r'^\s*\d+\s*-\s*', ''))) AS severity_lbl,
     UPPER(TRIM(REGEXP_REPLACE(crashlocation,          r'^\s*\d+\s*-\s*', ''))) AS crashloc_lbl,
     CAST(NULL AS STRING)                                                         AS unit_lbl,
@@ -504,6 +525,17 @@ canonical AS (
     CASE
       WHEN light_lbl IS NULL OR light_lbl = ''                         THEN 'Unknown'
       WHEN light_lbl LIKE 'DAYLIGHT%'                                  THEN 'Daylight'
+      -- CPD's new reporting system has one twilight label, 'Dawn Dusk'. The
+      -- clock splits it: dawn is morning twilight, dusk evening. Checked
+      -- against the officer-coded history: 92.5% of Dawn person rows are
+      -- before noon and 97.9% of Dusk after. Because the raw label alone no
+      -- longer decides the value, conditions_nk carries the result.
+      WHEN light_lbl LIKE 'DAWN%DUSK%' THEN
+        CASE
+          WHEN crash_datetime IS NULL                                  THEN 'Unknown'
+          WHEN EXTRACT(HOUR FROM crash_datetime) < 12                  THEN 'Dawn'
+          ELSE 'Dusk'
+        END
       WHEN light_lbl LIKE 'DAWN%'                                      THEN 'Dawn'
       WHEN light_lbl LIKE 'DUSK%'                                      THEN 'Dusk'
       WHEN light_lbl LIKE 'DARK%NOT LIGHTED%'                           THEN 'Dark - Not Lighted'
@@ -563,12 +595,12 @@ canonical AS (
     CASE
       WHEN manner_lbl IS NULL OR manner_lbl = ''      THEN 'Unknown'
       WHEN manner_lbl LIKE 'ANGLE%'                   THEN 'Angle'
-      WHEN manner_lbl LIKE 'REAR-END%'                THEN 'Rear-End'
-      WHEN manner_lbl LIKE 'REAR-TO-REAR%'            THEN 'Rear-to-Rear'
-      WHEN manner_lbl LIKE 'HEAD-ON%'                 THEN 'Head-On'
+      WHEN manner_lbl LIKE 'REAR END%'                THEN 'Rear-End'
+      WHEN manner_lbl LIKE 'REAR TO REAR%'            THEN 'Rear-to-Rear'
+      WHEN manner_lbl LIKE 'HEAD ON%'                 THEN 'Head-On'
       WHEN manner_lbl LIKE 'BACKING%'                 THEN 'Backing'
-      WHEN manner_lbl LIKE 'SIDESWIPE, SAME%'         THEN 'Sideswipe - Same Direction'
-      WHEN manner_lbl LIKE 'SIDESWIPE, OPPOSITE%'     THEN 'Sideswipe - Opposite Direction'
+      WHEN manner_lbl LIKE 'SIDESWIPE SAME%'          THEN 'Sideswipe - Same Direction'
+      WHEN manner_lbl LIKE 'SIDESWIPE OPPOSITE%'      THEN 'Sideswipe - Opposite Direction'
       WHEN manner_lbl LIKE 'NOT COLLISION%'           THEN 'Not Collision Between Two Motor Vehicles'
       ELSE 'Unknown'
     END AS manner_of_crash,
@@ -693,8 +725,15 @@ SELECT
   -- 7iz8-ecuw's values are title case where rvmt-pkmq's were upper case
   -- ('D - Driver', 'D - DRIVER'), so its crashes get members of their own;
   -- the canonical attributes line up across both.
+  -- 'Dawn Dusk' is the one raw light value whose canonical value depends on
+  -- the crash time, so its key carries the result ('Dawn Dusk~Dusk'). '~'
+  -- can't occur in a raw value, so this collides with nothing, and every
+  -- other key is unchanged.
   FORMAT('%s|%s|%s|%s|%s',
-    IFNULL(lightconditionsprimary, '~'), IFNULL(roadconditionsprimary, '~'),
+    IF(c.light_lbl LIKE 'DAWN%DUSK%',
+       FORMAT('%s~%s', lightconditionsprimary, c.light_conditions),
+       IFNULL(lightconditionsprimary, '~')),
+    IFNULL(roadconditionsprimary, '~'),
     IFNULL(roadcontour, '~'), IFNULL(roadsurface, '~'), IFNULL(weather, '~')
   ) AS conditions_nk,
 

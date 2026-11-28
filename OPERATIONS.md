@@ -33,15 +33,13 @@ What changes operationally:
   `neighborhood`, which the ML panel needs. That happened on 2026-10-15. If
   the history is ever restored from the backup it arrives without them, and
   a scheduled delta then falls back to a full load on its own.
-- **The new feed adds nothing until about 2026-10-31.** Its data stops at
-  2026-08-24, like the history, while the police department changes
-  reporting systems. Loads succeed and find nothing new until then.
-  Watchdog guard 4 (*data not advancing*, 60 days) trips from about
-  2026-10-23 and keeps mailing until new crash days arrive. That one is real.
-- **Recheck the mapping on the first new-system data.** Everything in the
-  cleaning view was measured on the history the new feed republishes. Rows
-  from the new reporting system may use other labels; Section 6's coverage
-  check lists any it doesn't recognise.
+- **The new feed added nothing until 2026-11-09.** Its data stopped at
+  2026-08-24, like the history, while the police department changed
+  reporting systems. The city missed its own 2026-10-31 resume date, so
+  watchdog guard 4 (*data not advancing*, 60 days) mailed daily from
+  2026-10-23 until the 2026-11-10 delta loaded the backlog, 3,310 crashes.
+- **The new-system data did bring new labels.** See
+  [The new reporting system](#the-new-reporting-system-2026-11) below.
 
 ### Rollout (done 2026-10-15)
 
@@ -62,6 +60,57 @@ pipeline back after restoring the history from `crashes_archive_rvmt`.
    `source_dataset = 'rvmt-pkmq'`, and all but ~332 of their crashes have a
    `neighborhood`.
 5. Resume both triggers (`gcloud scheduler jobs resume <name> --location=us-east1`).
+
+## The new reporting system (2026-11)
+
+CPD's new system first published on 2026-11-09. Every load succeeded, and
+the fact matched the feed crash for crash, but three things in its rows
+went wrong silently. Measured 2026-11-28 on 3,790 new-system crashes:
+
+- **Manner of crash fell to Unknown for 54.9% of person rows** (1.8%
+  before). The new labels drop the codes and punctuation (`Rear End`,
+  `Sideswipe Same`, `Head On`), and the cleaning view matched on
+  `REAR-END%` and `SIDESWIPE, SAME%`. It now collapses punctuation before
+  matching. Against every raw label in `dim_crash_type`, only the five new
+  spellings change; Unknown drops to 3.0%, which is the feed's own
+  `Other Unknown`.
+- **Dusk disappeared.** The new system has one `Dawn Dusk` label, which
+  matched `DAWN%`. It is now split by crash time, before noon Dawn, from
+  noon on Dusk. On the officer-coded history that rule agrees with the
+  label for 92.5% of Dawn rows and 97.9% of Dusk rows. Because the raw
+  label alone no longer decides the value, those members' `conditions_nk`
+  carries it (`Dawn Dusk~Dusk`), and the old `Dawn Dusk` members are left
+  orphaned.
+- **Revised reports were double-counted.** Report numbers carry a version
+  (`265013198-1`), and a revision arrives as `-2` alongside the `-1`. 43 of
+  3,815 numbers had two versions: 32 exact copies, the rest revising
+  injuries or severity, adding people, or correcting the address or manner.
+  The cleaning view now keeps only the highest version, so a superseded one
+  goes through the ordinary removal path.
+
+Checked against the deployed view on the staged delta, before deploying:
+95 person rows (44 crashes) drop out, all of them superseded versions; the
+conditions key changes only on the 496 `Dawn Dusk` person rows; no crash
+type, person or location key changes; and every natural key still has one
+set of attributes.
+
+### Rollout (pending)
+
+The crash hash covers raw values, so an ordinary load leaves existing
+crashes and dimension members on the old logic. Until step 3 runs, new
+crashes get the new logic and existing ones keep the old.
+
+1. Run the integration suite: `python tests/integration_bigquery.py`.
+2. Push to `main`. CI runs the offline suite and repoints both jobs.
+3. Reprocess once, by hand, away from the 06:00 America/New_York loads:
+   `gcloud run jobs execute crash-etl-full --region=us-east1 --args="--full,--reprocess" --wait`
+4. Check the run: the newest `etl_load_log` row is `succeeded` with
+   `load_mode = 'reprocess'`. `crashes_removed` is about 44, the superseded
+   versions, under the cap of 100; near 0 if a scheduled load on the new
+   image removed them first. `fact_crash_person`
+   still has 433,160 `rvmt-pkmq` rows. New-system crashes (`crash_date >
+   '2026-08-24'`) show about 3% Unknown manner of crash, Dawn and Dusk both
+   present, and no report number under two versions.
 
 ---
 
@@ -404,8 +453,6 @@ Being specific about this matters more than a green checklist.
 - **The deletion cap in the cloud.** Only the integration suite has tripped
   it.
 - Recovery from a genuinely stuck lease, which has only been reasoned about.
-- Rows from the police department's new reporting system, expected after
-  2026-10-31.
 
 ---
 
@@ -483,9 +530,8 @@ things it added have been proven rather than assumed: the alert has fired
 and delivered, and the deploy job has built and repointed twice. The local
 key is destroyed.
 
-- **Watch the first load with new-system data** (expected after 2026-10-31)
-  — the first crashes the history doesn't already have, and the first rows
-  from the police department's new reporting system.
+- **Finish the new-reporting-system rollout** (steps 2 to 4 of
+  [The new reporting system](#the-new-reporting-system-2026-11)).
 - Optional: disable `cinci-crash-etl`, now that it is keyless and unused.
 
 Open work beyond deployment is in [TODO.md](TODO.md).

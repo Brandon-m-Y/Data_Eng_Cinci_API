@@ -5,12 +5,21 @@ lives in README.md under "Design decisions"; the audits are in AUDIT.md.
 
 ## Watch
 
-- **The first rows from CPD's new reporting system** (expected after
-  2026-10-31). The cleaning view was measured on the history `7iz8-ecuw`
-  republishes; new-system rows may bring new labels (Section 6 lists any it
-  doesn't recognise), a new report-number format, or a different rate of
-  repeated rows. Check `persons_per_crash` for `7iz8-ecuw` in Section 6
-  (expected ~1.99).
+- **What CPD's new reporting system left open** (first published
+  2026-11-09; the labels and report versions it broke are fixed, see
+  OPERATIONS.md, *The new reporting system*):
+  - Section 6's coverage check doesn't cover manner of crash or light
+    conditions, which is why 54.9% Unknown went unnoticed for weeks. Add
+    them.
+  - `persons_per_crash` for new-system crashes was 2.05 against an expected
+    ~1.99, measured before superseded versions were dropped. Recheck after
+    the reprocess.
+  - The feed now publishes `unittype`, in two label styles
+    (`01 - Passenger Car`, `PASSENGER_CAR`). `unit_category` is still
+    Unknown for every `7iz8-ecuw` row.
+  - Cadence: it published most days from 11-09, skipped 11-13 to 11-16,
+    then stopped after 11-19. Watchdog guard 3 (21 days) won't flag a stall
+    like that for weeks. Tighten it once the cadence settles.
 
 - **Crash churn against the deletion cap.** Each publish re-keys a handful of
   `instanceid`s, which a load sees as that many removed and as many added:
@@ -62,6 +71,13 @@ lives in README.md under "Design decisions"; the audits are in AUDIT.md.
   This makes the forecasting problem harder, not just different: predicting
   the next 7 days from crash data that ends 40 days ago leans much more on
   weather and on the static cell attributes.
+
+  **Probably not a lag at all (2026-11-28).** Both feeds stopped at
+  2026-08-24 because that is when CPD changed reporting systems, so the
+  "lag" above was the changeover. The new system's 2026-11-19 publish held
+  crashes through 11-18 at full volume, a lag of about a day. Its cadence is
+  still irregular (it stopped publishing after 11-19), so re-measure the
+  lag once it settles before choosing one; it may be far shorter than t−40.
 - Complete the crash-likelihood model. The panel and its `crashes_next_7`
   label are built; what remains is in the training code, not the panel:
   - Lag the features to the forecast issue time, per the measurement above.
