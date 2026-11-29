@@ -2,7 +2,7 @@
 
 The findings below describe the original baseline, not the current working tree. Subsequent changes add verified extraction manifests, serialized writer ownership, a single fact/hash input snapshot, deletion guards, configurable datasets, explicit dimension/fact reprocessing, and tracked load outcomes. Existing MD5 keys remain compatible; reserved key delimiters are rejected rather than silently producing ambiguous keys. MD5 is used for change detection, not security.
 
-Claude approved replacing expiring leases with non-expiring ownership. Unknown BigQuery outcomes retain ownership and suppress competing failure-log writes. Recovery requires stopping the owner, confirming its jobs have finished, and clearing only that owner's lock. The README documents this availability tradeoff and required monitoring.
+I replaced expiring leases with non-expiring ownership, because no amount of elapsed time proves a stalled writer is dead (see the second round below). Unknown BigQuery outcomes retain ownership and suppress competing failure-log writes. Recovery requires stopping the owner, confirming its jobs have finished, and clearing only that owner's lock. The README documents this availability tradeoff and required monitoring.
 
 Local regression tests cover extraction, hashing contracts, configuration, and uncertain writer outcomes. The BigQuery integration scenarios have since been executed against a clone of production; see "Verification" at the end of each round. Deployment and monitoring did not exist yet at that point; both were built and verified on 2026-10-02 (see OPERATIONS.md).
 
@@ -145,7 +145,7 @@ Recommended sequence: first isolate and validate each input snapshot; then fix d
 
 The hashing and transaction models are local equivalents of the relevant logic, not execution of GoogleSQL. SQL syntax/engine behavior, current data distributions, collision occurrence and concurrency timing still require integration checks in an isolated BigQuery dataset after the configuration issue is fixed. Application source and production state were left unchanged; this report is the audit artifact.
 
-**Resolution — 2026-09-19 (Claude, with the final say; ChatGPT implemented the extractor and panel changes)**
+**Resolution — 2026-09-19**
 
 Verified in production first (read-only): every crash in the fact had exactly one non-NULL hash, one load time, one publish and one crash date; recomputing the hash from staging matched 3,319 of 3,319 crashes; the API returns every value as a string; no natural-key value in any dimension contains `|` or `~`; `LIGHTIED` occurs only as `DARK – ROADWAY NOT LIGHTIED`, already classified correctly. The fixes below were then tested end to end on a clone of the production dataset (`tests/integration_bigquery.py`).
 
@@ -166,7 +166,7 @@ Verified in production first (read-only): every crash in the fact had exactly on
 
 ---
 
-**Second round — 2026-09-19, evening (three reviewers: Claude with the final say, ChatGPT/Codex, and a read-only Claude reviewer)**
+**Second round — 2026-09-19, evening (three independent reviews)**
 
 The first round's expiring lease did not survive review. Two reviewers, working
 separately, found the same defect: a run reserves a job id, records it in the

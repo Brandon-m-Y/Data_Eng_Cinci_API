@@ -355,7 +355,7 @@ Two episodes worth keeping, because both shaped the design:
 - **2026-09-19 — `:id` is not a stable key.** A Socrata republish regenerated
   every `:id`, and the `MERGE` keyed on it duplicated 6,791 rows. The fact
   moved to crash-level replacement on `instanceid` gated by a content hash.
-  The same day, a two-model audit (`AUDIT.md`) added extract verification,
+  The same day, an audit (`AUDIT.md`) added extract verification,
   staging validation, the writer lock, a deletion cap, run status, and
   `--reprocess`.
 - **2026-10-01 — coordinates are re-randomized per publish.** Including them
@@ -1138,8 +1138,7 @@ feed:
 | `deploy/alert_job_failed.json`  | The Cloud Monitoring policy for a failed Cloud Run execution, kept as a file so the filter and aggregation are reviewable rather than buried in a console form.                                                                                          |
 | `.github/workflows/deploy.yml`  | On push to`main` touching anything that reaches the image: offline suite, then build, push and point both jobs at the new digest, authenticating through Workload Identity Federation. **Live** — a non-docs push now changes production.       |
 | `crash-panel-spec.md`           | Spec for the ML panel and the modeling plan (written as a pandas plan; the panel is built in BigQuery instead).                                                                                                                                          |
-| `AUDIT.md`                      | Two-model audits of the project (2026-09-19 and 2026-10-01) and what each one changed.                                                                                                                                                                   |
-| `SQL_PRACTICE.md`               | 47 interview-style SQL questions against this warehouse, easy to hard, with a worked answer key. Every solution was executed against the live dataset and its result recorded.                                                                           |
+| `AUDIT.md`                      | Audits of the project (2026-09-19 and 2026-10-01) and what each one changed.                                                                                                                                                                             |
 | `TODO.md`                       | Open tasks.                                                                                                                                                                                                                                              |
 | `requirements.txt`              | Pinned direct runtime dependencies.                                                                                                                                                                                                                      |
 | `constraints.txt`               | Every transitive package pinned to the tested versions; the image installs under it.                                                                                                                                                                     |
