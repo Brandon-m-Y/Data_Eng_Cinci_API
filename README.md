@@ -1,5 +1,9 @@
 # Cincinnati Traffic Crash Data Platform
 
+By Brandon Ytuarte, founder of [BMY Analytics](https://bmyanalytics.com),
+which builds data pipelines and warehouses for small businesses in Hamilton,
+Ohio, and across the U.S. [Read the case study](https://bmyanalytics.com/work).
+
 ## Project summary
 
 Cincinnati publishes every police traffic-crash report as open data  in a
