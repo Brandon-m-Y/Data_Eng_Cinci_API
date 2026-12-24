@@ -32,9 +32,11 @@ lives in README.md under "Design decisions"; the audits are in AUDIT.md.
   25 against 100.
 
   These are `rvmt-pkmq` figures. Since the source switch only `7iz8-ecuw`
-  crashes can be deleted, and that feed keys crashes on the report number,
-  which hasn't been seen to re-key. Both caps sit at the floor of 100 until
-  the fact holds 10,000 of its crashes.
+  crashes can be deleted, and that feed keys crashes on the report number.
+  That number re-keyed wholesale once: the 2026-12-08 publish dropped the
+  `-N` suffix from every new-system number, and the cap stopped the 12-09
+  delta at 3,805 (OPERATIONS.md, *The report-number rename*). Both caps sit
+  at the floor of 100 until the fact holds 10,000 of its crashes.
 
   **Third data point, 2026-10-02: 0 removed, 0 new.** The feed republished
   (`socrata_updated_at` 10-01T17:37 → 10-02T17:40) and the first Cloud Run
@@ -71,7 +73,8 @@ lives in README.md under "Design decisions"; the audits are in AUDIT.md.
   2026-08-24 because that is when CPD changed reporting systems, so the
   "lag" above was the changeover. The new system's 2026-11-19 publish held
   crashes through 11-18 at full volume, a lag of about a day. Its cadence is
-  still irregular (it stopped publishing after 11-19), so re-measure the
+  still irregular (it stopped publishing after 11-19 and resumed on 12-08,
+  with crashes through that morning), so re-measure the
   lag once it settles before choosing one; it may be far shorter than t−40.
 - Complete the crash-likelihood model. The panel and its `crashes_next_7`
   label are built; what remains is in the training code, not the panel:

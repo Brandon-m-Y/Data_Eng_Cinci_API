@@ -385,8 +385,8 @@ END IF;
 -- it can't de-correlate in some of those compositions.
 --
 -- It also returns only the latest version of a report. CPD's new reporting
--- system (from ~2026-11-09) numbers reports '265013198-1', and a revised
--- report arrives as '-2' next to the '-1' rather than replacing it. Measured
+-- system (from ~2026-11-09) numbered reports '265013198-1', and a revised
+-- report arrived as '-2' next to the '-1' rather than replacing it. Measured
 -- 2026-11-28: 43 of 3,815 report numbers had two versions, every pair with
 -- the same report date and all but one with the same event time; 32 were
 -- exact copies, and the rest revised injuries or severity, added people, or
@@ -394,6 +394,12 @@ END IF;
 -- Section 5 removes it from the fact as it would any crash the feed dropped.
 -- A delta only sees the versions inside its window; the weekly full load
 -- settles a revision whose event date moved across the window start.
+--
+-- The 2026-12-08 publish dropped the suffix from every report number
+-- ('265013198-1' became '265013198'), so this filter has nothing to remove
+-- unless suffixes come back. The rename changed the crash key of every
+-- new-system crash, and Section 5's deletion cap stopped the 12-09 load:
+-- OPERATIONS.md, "The report-number rename", has the check and the fix.
 CREATE OR REPLACE VIEW crashes.vw_stg_crash_person_clean AS
 WITH owned AS (
   SELECT
@@ -405,8 +411,8 @@ WITH owned AS (
     WHERE source_dataset = 'rvmt-pkmq'
   ) h ON h.localreportno = s.reportnumber
   WHERE h.localreportno IS NULL
-  -- Report numbers without a '-N' version (every one before the new system)
-  -- are kept as they are.
+  -- Report numbers without a '-N' version (every one before the new system,
+  -- and every one since the 2026-12-08 publish) are kept as they are.
   QUALIFY REGEXP_EXTRACT(s.reportnumber, r'^(\d+)-\d+$') IS NULL
        OR SAFE_CAST(REGEXP_EXTRACT(s.reportnumber, r'-(\d+)$') AS INT64)
           = MAX(SAFE_CAST(REGEXP_EXTRACT(s.reportnumber, r'-(\d+)$') AS INT64))

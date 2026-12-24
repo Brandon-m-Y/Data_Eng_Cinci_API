@@ -86,7 +86,8 @@ went wrong silently. Measured 2026-11-28 on 3,790 new-system crashes:
   3,815 numbers had two versions: 32 exact copies, the rest revising
   injuries or severity, adding people, or correcting the address or manner.
   The cleaning view now keeps only the highest version, so a superseded one
-  goes through the ordinary removal path.
+  goes through the ordinary removal path. (The 2026-12-08 publish dropped
+  the suffix altogether; see *The report-number rename*.)
 
 Checked against the deployed view on the staged delta, before deploying:
 95 person rows (44 crashes) drop out, all of them superseded versions; the
@@ -153,9 +154,8 @@ of it raised STALE FEED at 8 days, the only guard tripped.
   per crash all within 0.01.
 - **Watchdog guard 3 is 7 days, not 21.** From 10-16 to 11-19 the feed
   published 25 times, 19 of 24 gaps about a day, the longest 5.0 days.
-  The feed has not published since 11-19, so the first run after
-  installing it mails STALE FEED, and it keeps mailing daily until the
-  city publishes.
+  The feed didn't publish again until 12-08, so the guard tripped on every
+  daily run from installation until the 12-09 load picked that publish up.
 
 Rollout, the same steps as above plus the watchdog. `create_watchdog.py`
 needs `pip install google-cloud-bigquery-datatransfer`, which isn't in the
@@ -172,6 +172,43 @@ requirements files:
    0, the history fingerprint unchanged at 433,160 rows, new-system rows
    with a real `unit_category`, and Section 6's coverage listing only the
    `agerange` baseline.
+
+## The report-number rename (2026-12-08)
+
+The feed published on 2026-12-08 at 18:10 UTC, its first publish since
+11-19, and renamed every new-system report number: the version suffix is
+gone, so `265013198-1` is now `265013198`. The report number is the crash
+key, so the 12-09 06:00 delta saw 3,805 crashes as deleted and the same
+crashes as new. Section 5's deletion cap refused it on both attempts:
+nothing was written, the lease was released, and two failed loads were
+logged.
+
+It was a rename, not a loss. Each of the 3,805 had a staged crash under
+the same number without its suffix. Rehashed under the old key, 3,750
+matched their stored hash exactly, and the other 55 had been revised
+upstream since 11-19. Weekly crash counts matched the fact week for week,
+and the 106 older report numbers in the window still matched the history.
+
+Fixed the same day with one load, after checking that the feed still had
+the same row count and publish stamp:
+
+```powershell
+gcloud run jobs execute crash-etl-delta --region=us-east1 --args="--delta,--allow-deletions" --wait
+```
+
+`crash-etl-delta-p4wqw` removed 3,805, added 4,638 (the same 3,805 under
+their new numbers, plus 833 the fact didn't have) and changed 0. Afterwards
+no crash in the window carried a suffix, the newest crash was 12-08, and a
+hand run of the watchdog returned `ok`. Ten suffixed crashes dated before
+the window are left for the 12-13 full load, which settles them under the
+cap (10 against 100).
+
+If the cap trips again, test for a rename first: join the removed keys to
+staging on the numeric part of the report number. If nearly all match and
+the content agrees, rerun with `--allow-deletions` once the feed is
+confirmed unchanged since the check. Keying crashes on the number without
+its suffix would avoid this churn; it isn't done, because the cap catches a
+rename and one load fixes it.
 
 ---
 
@@ -508,11 +545,13 @@ Being specific about this matters more than a green checklist.
 - **The write path in Cloud Run.** `crash-etl-full` has run every Sunday
   since 2026-10-04. The 2026-10-11 full load added 13 crashes, rewrote 81
   and removed 13; the source switch on 2026-10-15 inserted 655 rows.
+- **The deletion cap in the cloud.** On 2026-12-09 it refused, on both
+  attempts, a delta that would have deleted 3,805 renamed crashes, with the
+  lease released and both failures logged. The `--allow-deletions` rerun
+  then re-keyed them in one load (*The report-number rename*).
 
 **Not yet exercised:**
 
-- **The deletion cap in the cloud.** Only the integration suite has tripped
-  it.
 - Recovery from a genuinely stuck lease, which has only been reasoned about.
 
 ---

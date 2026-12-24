@@ -145,7 +145,7 @@ How each column carries over, measured on the 220,957 crashes in both feeds:
 
 | Star schema column | `rvmt-pkmq` | `7iz8-ecuw` | What new crashes get |
 | --- | --- | --- | --- |
-| `instanceid` | GUID crash key | — | `reportnumber` (GUIDs and report numbers can't collide). The new reporting system versions its numbers (`265013198-1`, then `-2` for a revision published alongside); only the highest version of each is loaded |
+| `instanceid` | GUID crash key | — | `reportnumber` (GUIDs and report numbers can't collide). The new reporting system versioned its numbers (`265013198-1`, then `-2` for a revision published alongside) until the 2026-12-08 publish dropped the suffix; only the highest version of each is loaded |
 | `localreportno` | `localreportno` | `reportnumber` | the same value; 99.85% of crashes match |
 | `crash_datetime` | `crashdate` | `eventdate` | direct; 99.98% identical |
 | reported date | `datecrashreported` | `reportdate` | direct; same day 99.9%, same minute 87% |
@@ -321,8 +321,11 @@ BigQuery dataset `crashes` in `us-east1`:
   the 2026-11-10 delta loaded 3,310 crashes. That system's new labels,
   versioned report numbers and unit types were mapped on 2026-11-28 and
   every new-feed crash reprocessed: [OPERATIONS.md](OPERATIONS.md), *The
-  new reporting system*. The feed has not published since 2026-11-19, so
-  the watchdog's stale-feed guard (7 days) mails daily until it does.
+  new reporting system*. The feed paused from 2026-11-19 to 12-08, and
+  that publish dropped the version suffix from every report number. The
+  deletion cap stopped the 12-09 load, and one `--allow-deletions` load
+  re-keyed the 3,805 crashes the same day: [OPERATIONS.md](OPERATIONS.md),
+  *The report-number rename*.
 - **ML:** the panel is built and validated, and carries its forecast label.
   External features (weather, AADT, population) and model training are not
   started. The measured 39-day publication lag makes this harder than first
@@ -331,10 +334,10 @@ BigQuery dataset `crashes` in `us-east1`:
 
 **What has not happened yet.** Worth stating plainly, because a green
 checklist hides it. The write path has now run in the cloud: the 2026-10-11
-full load added 13 crashes, rewrote 81 and removed 13, and the 2026-10-15
-switch inserted 655 rows. But **the deletion cap has never tripped outside
-the integration suite**, and a stuck lease has never been recovered for
-real.
+full load added 13 crashes, rewrote 81 and removed 13, the 2026-10-15
+switch inserted 655 rows, and on 2026-12-09 the deletion cap tripped for
+real, on a publisher rename of the report numbers. But **a stuck lease has
+never been recovered for real**.
 
 **Verified behavior.** The whole suite runs against a fresh clone of
 production (`tests/integration_bigquery.py`, 70 checks; last fully green
@@ -1232,8 +1235,12 @@ The two SQL files are run section by section; what is in each one is the
   no-op.
 - **Mass deletions.** If a load stops with "would delete N crashes", check
   whether the city really removed them. The feed may have been truncated or
-  republished partially. Rerun with `--allow-deletions` only if the deletions
-  are real.
+  republished partially, or it may have renamed its report numbers: on
+  2026-12-08 every new-system number lost its `-N` suffix, so 3,805 crashes
+  looked deleted and came back as new. To tell a rename from a loss, match
+  the removed keys to staging on the numeric part of the report number.
+  Rerun with `--allow-deletions` only if the deletions are real, or the same
+  load adds every renamed crash back.
 - **The panel's target column `crashes` has the same name as the dataset.**
   In a query that joins after scanning the panel, write
   `` `crashes.dim_date` `` in backticks. Otherwise BigQuery reads it as a field
