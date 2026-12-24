@@ -9,7 +9,7 @@ Everything measured here was measured on 2026-12-23 unless it says otherwise.
 |---|---|---|
 | 0 | Collector: `python Run_Pipeline.py --ohgo` | **Built.** First snapshot (106 rows) saved 2026-12-23 |
 | 1 | Run it every 15 minutes in Google Cloud | **Live** since 2026-12-23 (job `crash-etl-ohgo`, trigger `crash-etl-ohgo-15min`) |
-| 2 | Views that turn snapshots into chart-ready tables | Next. SQL written and tested below, not created |
+| 2 | Views that turn snapshots into chart-ready tables | **Live** since 2026-12-24: [deploy/ohgo_views.sql](deploy/ohgo_views.sql) |
 | 3 | State crash data for Butler, Warren, Clermont and Hamilton | Tested, not loaded |
 | 4 | A screen to see it on | Not started; decide after a week of data |
 | 5 | Features for the crash model | Needs months of data |
@@ -36,7 +36,7 @@ collecting is lost for good. That is why phase 1 came before everything else.
 | `incidents` | 0 (5 statewide, all labeled `Crash`) | Live crashes and closures |
 | `construction` | 75 | Work zones, with start and end dates; includes city streets |
 | `weather-sensor-sites` | 31 | Air and pavement temperature, precipitation |
-| `dangerous-slowdowns` | 0 statewide | Unknown until we see a rush hour |
+| `dangerous-slowdowns` | 0 statewide | Current and normal speed at a spot; first two caught 2026-12-24 |
 | `travel-delays` | 0 statewide | Unknown until we see a rush hour |
 
 Traps in the data:
@@ -46,8 +46,13 @@ Traps in the data:
   durations are only as fine as the schedule.
 - **Incident ids look like month, day and a counter**, so they may repeat each
   year. Group by id *and* year.
-- **Missing readings are fake numbers**, `-1` or `-9999999`. Only 11 of 31
-  stations gave a usable pavement temperature.
+- **Missing readings are fake numbers**: `-1`, `-148` or `-9999999`. Sensors also
+  misfire: one reported 186.8°F pavement in December. Only 11 of 31 stations gave
+  a usable pavement temperature.
+- **Slowdown ids look unstable.** The same spot had a different id 15 minutes
+  later, so match slowdowns on place and time, not id.
+- **Short events slip through.** The first captured incident was in only one
+  snapshot. Anything that clears between two runs is never recorded.
 - **Two clocks:** OHGO's own stamp is UTC. Sensor times are Ohio local time with
   no label.
 
@@ -157,44 +162,18 @@ SELECT fetched_at, COUNT(*) AS items FROM crashes.ohgo_snapshot GROUP BY 1 ORDER
 
 ## Phase 2: views
 
-All three queries ran against the first snapshot. The incident one has had no
-rows to work on yet, so check it again once an incident is captured.
+Created 2026-12-24 from [deploy/ohgo_views.sql](deploy/ohgo_views.sql). To change
+one, edit that file and run all of it in the BigQuery console. It ends with
+checks that fail if any view returns the same item twice.
 
-```sql
--- What is on the roads now: the newest snapshot
-CREATE OR REPLACE VIEW crashes.vw_ohgo_current AS
-SELECT resource, id, fetched_at,
-  JSON_VALUE(payload.location) AS location, JSON_VALUE(payload.description) AS description,
-  JSON_VALUE(payload.category) AS category, JSON_VALUE(payload.routeName) AS route,
-  COALESCE(JSON_VALUE(payload.roadStatus), JSON_VALUE(payload.status)) AS road_status,
-  FLOAT64(payload.latitude) AS latitude, FLOAT64(payload.longitude) AS longitude
-FROM crashes.ohgo_snapshot
-WHERE fetched_at >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 1 DAY)
-QUALIFY fetched_at = MAX(fetched_at) OVER ();
+| View | One row per | Notes |
+|---|---|---|
+| `vw_ohgo_current` | item in the newest snapshot | `fetched_at` is the "last updated" time; slowdowns carry current and normal speed |
+| `vw_ohgo_incident` | incident | First and last time seen. Equal times mean it was in a single snapshot, not that it lasted zero minutes |
+| `vw_ohgo_weather` | station reading | Impossible values are blank; times are UTC |
 
--- One row per incident, with how long we saw it
-CREATE OR REPLACE VIEW crashes.vw_ohgo_incident AS
-SELECT id, EXTRACT(YEAR FROM fetched_at) AS year,
-  MIN(fetched_at) AS first_seen, MAX(fetched_at) AS last_seen,
-  ANY_VALUE(payload HAVING MAX fetched_at) AS latest
-FROM crashes.ohgo_snapshot
-WHERE resource = 'incidents'
-GROUP BY id, year;
-
--- One row per station reading, fake numbers removed, times in UTC
-CREATE OR REPLACE VIEW crashes.vw_ohgo_weather AS
-SELECT DISTINCT id AS station_id, JSON_VALUE(payload.location) AS station,
-  FLOAT64(payload.latitude) AS latitude, FLOAT64(payload.longitude) AS longitude,
-  TIMESTAMP(SAFE_CAST(JSON_VALUE(air.lastUpdate) AS DATETIME), 'America/New_York') AS read_at,
-  IF(FLOAT64(air.airTemperature) > -100, FLOAT64(air.airTemperature), NULL) AS air_f,
-  JSON_VALUE(air.precipitation) AS precipitation,
-  IF(FLOAT64(air.visibility) >= 0, FLOAT64(air.visibility), NULL) AS visibility_mi,
-  IF(FLOAT64(payload.surfaceSensors[0].surfaceTemperature) > -100,
-     FLOAT64(payload.surfaceSensors[0].surfaceTemperature), NULL) AS pavement_f,
-  JSON_VALUE(payload.surfaceSensors[0].status) AS pavement_status
-FROM crashes.ohgo_snapshot, UNNEST(JSON_QUERY_ARRAY(payload.atmosphericSensors)) AS air
-WHERE resource = 'weather-sensor-sites';
-```
+Checked against 50 snapshots, which held one real incident. Following an
+incident across several snapshots has only been tested on made-up rows.
 
 ## Phase 3: state crashes and the enriched view
 

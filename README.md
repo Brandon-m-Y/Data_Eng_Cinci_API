@@ -265,8 +265,9 @@ Until they arrive, the panel's `exposure` denominator falls back to hours
 alone, and `exposure_source` records which form each row received.
 
 A third source has started: `ohgo_snapshot` holds snapshots of live road
-conditions from ODOT's OHGO API, saved by `--ohgo`. It is not joined to anything
-yet; [ohgo_plan.md](ohgo_plan.md) has the plan.
+conditions from ODOT's OHGO API, saved by `--ohgo`. Three `vw_ohgo_*` views make
+it chart-ready. It is not joined to the crash data yet;
+[ohgo_plan.md](ohgo_plan.md) has the plan.
 
 ### Terms of use
 
@@ -1150,6 +1151,7 @@ feed:
 | `DEPLOY.md`                     | Step-by-step Cloud Run deployment: every command in order, each with a verification. The design behind it is in[Deployment](#deployment).                                                                                                                 |
 | `OPERATIONS.md`                 | How the deployed pipeline behaves: what triggers it (Cloud Scheduler, not GitHub), what happens inside a run, the resource inventory, what is verified vs assumed, and the gotchas found while deploying it.                                             |
 | `deploy/watchdog.sql`           | Daily health check (14:00 UTC) run as a BigQuery scheduled query. Four guards: a stuck lease, a stalled pipeline, a stale feed, and a feed that republishes without advancing. A tripped guard fails the run, and the failed run is what sends the mail. |
+| `deploy/ohgo_views.sql` | The three views over `ohgo_snapshot`: current conditions, incidents, weather readings. Run by hand in the BigQuery console after a change. |
 | `deploy/create_watchdog.py`     | Updates and reports on that scheduled query. It cannot*create* one owned by a person — that needs an OAuth consent flow only the BigQuery console runs — and a service-account-owned config can never send mail.                                     |
 | `deploy/alert_job_failed.json`  | The Cloud Monitoring policy for a failed Cloud Run execution, kept as a file so the filter and aggregation are reviewable rather than buried in a console form.                                                                                          |
 | `.github/workflows/deploy.yml`  | On push to`main` touching anything that reaches the image: offline suite, then build, push and point both jobs at the new digest, authenticating through Workload Identity Federation. **Live** — a non-docs push now changes production.       |
