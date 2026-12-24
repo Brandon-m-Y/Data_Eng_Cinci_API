@@ -11,7 +11,7 @@ Everything measured here was measured on 2026-12-23 unless it says otherwise.
 | 1 | Run it every 15 minutes in Google Cloud | **Live** since 2026-12-23 (job `crash-etl-ohgo`, trigger `crash-etl-ohgo-15min`) |
 | 2 | Views that turn snapshots into chart-ready tables | **Live** since 2026-12-24: [deploy/ohgo_views.sql](deploy/ohgo_views.sql) |
 | 3 | State crash data for Butler, Warren, Clermont and Hamilton | Tested, not loaded |
-| 4 | A screen to see it on | Not started; decide after a week of data |
+| 4 | A screen to see it on | **Live** since 2026-12-24: the "Live roads" tab of the [UI project](https://github.com/Brandon-m-Y/Data_Eng_Cinci_Api_UI) |
 | 5 | Features for the crash model | Needs months of data |
 
 **The goal:** live conditions first, while the same snapshots build up the
@@ -200,15 +200,19 @@ system (since 2026-08-25) has to wait for it.
 
 ## Phase 4: the screen
 
-Start with a **Looker Studio** dashboard. It reads BigQuery directly and needs
-no code, so it is the cheapest way to learn which charts matter. Build a
-**public map page** only once we know. That page should load a small file our
-job exports, never OHGO itself, which keeps the key private and our usage flat
-however many people visit.
+The crash data already has a public web app, the
+[UI project](https://github.com/Brandon-m-Y/Data_Eng_Cinci_Api_UI) (Cloud Run
+service `crash-ui`), so OHGO goes there. Its **Live roads** tab reads
+`vw_ohgo_current` through the app's own API, cached for 5 minutes. It never calls
+OHGO, which keeps the key private and our usage flat however many people visit.
+
+Do not read `vw_ohgo_weather` from the app: it scans every snapshot ever saved,
+which would pass the app's 100 MiB query limit within months. Station trends need
+a date filter on `ohgo_snapshot` or a small daily table first.
 
 | Visual | Reads from | Ready when |
 |---|---|---|
-| Live map: incidents, work zones, stations | `vw_ohgo_current` | Phase 2 |
+| Live map: incidents, work zones, stations | `vw_ohgo_current` | **Live** |
 | Pavement temperature and rain by station | `vw_ohgo_weather` | Phase 2, a few days of data |
 | Incidents by hour and weekday, time to clear | `vw_ohgo_incident` | Phase 2, a few weeks of data |
 | Crashes by county, year and severity | `state_crash` | Phase 3 |
@@ -236,7 +240,6 @@ when there are no incidents, which will be common.
 
 ## Decisions still open
 
-- Is the dashboard private, or something to show publicly?
 - After a week of data: are slowdowns and delays ever populated? If not, drop
   them.
 - After the Butler CSV: does the crash model grow past Cincinnati?
