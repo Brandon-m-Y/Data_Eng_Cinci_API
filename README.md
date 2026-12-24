@@ -264,6 +264,10 @@ third sources, and nothing depends on them yet:
 Until they arrive, the panel's `exposure` denominator falls back to hours
 alone, and `exposure_source` records which form each row received.
 
+A third source has started: `ohgo_snapshot` holds snapshots of live road
+conditions from ODOT's OHGO API, saved by `--ohgo`. It is not joined to anything
+yet; [ohgo_plan.md](ohgo_plan.md) has the plan.
+
 ### Terms of use
 
 The dataset is published openly by the City of Cincinnati; reuse is governed
@@ -517,6 +521,7 @@ constraints. `requirements-dev.txt` adds the ER-diagram tools on top.
 | Key                                | Value                                                                                                                                                                                                                                                                                                                    |
 | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `SOCRATA_APP_TOKEN`              | Required. App token from the developer settings link below                                                                                                                                                                                                                                                               |
+| `OHGO_API_KEY` | Required for `--ohgo` only. Free key from https://publicapi.ohgo.com |
 | `GCP_PROJECT_ID`                 | Required. BigQuery project                                                                                                                                                                                                                                                                                               |
 | `GCP_DATASET`                    | Optional, default`crashes`. Moves every table the pipeline reads or writes: the SQL files say `crashes.` and the runner substitutes this name, so a scratch dataset is fully isolated.                                                                                                                               |
 | `GCP_LOCATION`                   | Optional, default`us-east1`                                                                                                                                                                                                                                                                                            |
@@ -543,6 +548,7 @@ python Run_Pipeline.py --delta              # routine: new and amended recent cr
 python Run_Pipeline.py --full               # regularly: amendments older than the window
 python Run_Pipeline.py --full --reprocess   # after changing cleaning logic
 python Run_Pipeline.py --panel              # rebuild only the ML panel
+python Run_Pipeline.py --ohgo               # save a snapshot of current road conditions
 ```
 
 | Flag                  | What runs                                                                                                                                                                                                                                             |
@@ -553,6 +559,7 @@ python Run_Pipeline.py --panel              # rebuild only the ML panel
 | `--reprocess`       | With`--full` only. Runs `--setup` first (to install the changed view), updates the derived attributes of existing dimension members in place, and rewrites every crash. Use it after changing the cleaning view or a derived column in Section 4. |
 | `--allow-deletions` | Lets a load delete more crashes than the cap (100, or 1% of the crashes it could delete, whichever is larger). Use it only after confirming the feed really dropped them.                                                                             |
 | `--panel`           | Rebuilds`ml_crash_panel` without loading.                                                                                                                                                                                                           |
+| `--ohgo` | Appends a snapshot of current southwest Ohio road conditions to `ohgo_snapshot`. Runs alone and never takes the ETL lease. |
 
 `--delta` and `--full` can't be combined. `--setup` combines with either.
 
@@ -1125,6 +1132,8 @@ feed:
 | File                              | Role                                                                                                                                                                                                                                                     |
 | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Get_Data.py`                   | Extract.`fetch(since=None)` pages the Socrata v3 API via POST, verifies the extract against the source's count, publish stamp and schema, and returns raw strings.                                                                                     |
+| `Get_OHGO.py` | Extract and load for ODOT's OHGO API: appends one snapshot per run to `crashes.ohgo_snapshot`. |
+| `ohgo_plan.md` | What we found about OHGO and the state crash data, and the plan for the views, dashboard and model. |
 | `Load_to_GBQ.py`                | Load. Renames columns, forces STRING and`WRITE_TRUNCATE`s `crashes.stg_crash_person` (import only; loads run through `Run_Pipeline.py`).                                                                                                           |
 | `Pipeline_Config.py`            | Validated project, dataset and location; rewrites`crashes.` in the SQL to the configured dataset; best-effort job time limit.                                                                                                                          |
 | `Star_Schema_ETL.sql`           | Transform: DDL, cleaning view, staging validation, merges, fact load, checks, views, audit log, lease.                                                                                                                                                   |

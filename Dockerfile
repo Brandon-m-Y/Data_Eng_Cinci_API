@@ -24,7 +24,7 @@ COPY requirements.txt constraints.txt ./
 RUN pip install -r requirements.txt -c constraints.txt
 
 # SQL files are opened relative to WORKDIR (SQL_FILE / PANEL_SQL_FILE)
-COPY Run_Pipeline.py Get_Data.py Load_to_GBQ.py Pipeline_Config.py \
+COPY Run_Pipeline.py Get_Data.py Get_OHGO.py Load_to_GBQ.py Pipeline_Config.py \
      Star_Schema_ETL.sql ML_Crash_Panel.sql ./
 
 RUN useradd --create-home --uid 1000 etl

@@ -1,4 +1,4 @@
-# Build the image and point both Cloud Run Jobs at it.
+# Build the image and point the Cloud Run Jobs at it.
 #
 # This only replaces the manual build in DEPLOY.md step 5. It does not create
 # any infrastructure, and it never runs the pipeline -- Cloud Scheduler does
@@ -88,7 +88,11 @@ jobs:
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"
           echo "Deploying $DIGEST"
 
-      - name: Point both jobs at the new digest
+      - name: Point the jobs at the new digest
         run: |
           gcloud run jobs update crash-etl-delta --image='${{ steps.push.outputs.digest }}' --region="$REGION"
           gcloud run jobs update crash-etl-full --image='${{ steps.push.outputs.digest }}' --region="$REGION"
+          # Skipped until the OHGO job is created (ohgo_plan.md, phase 1)
+          if gcloud run jobs describe crash-etl-ohgo --region="$REGION" > /dev/null; then
+            gcloud run jobs update crash-etl-ohgo --image='${{ steps.push.outputs.digest }}' --region="$REGION"
+          fi

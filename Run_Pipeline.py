@@ -17,6 +17,9 @@ Usage:
   python Run_Pipeline.py --setup --full     both in one go
   python Run_Pipeline.py --panel            rebuild only the ML panel
                                             (every load rebuilds it anyway)
+  python Run_Pipeline.py --ohgo             append a snapshot of current road
+                                            conditions (Get_OHGO.py); runs
+                                            alone and without the lease
 
 Two sources:
   The feed is 7iz8-ecuw. The history loaded from rvmt-pkmq (private since
@@ -72,6 +75,7 @@ from dotenv import load_dotenv
 from google.api_core.exceptions import NotFound
 from google.cloud import bigquery
 
+import Get_OHGO as ohgo
 import Load_to_GBQ as gbq
 from Get_Data import fetch
 from Pipeline_Config import JOB_TIMEOUT_MINUTES, Config
@@ -500,6 +504,8 @@ def main():
                       help=f'load crashes within {LOOKBACK_DAYS} days of the newest loaded crash')
     mode.add_argument('--full', action='store_true',
                       help='load the entire history')
+    mode.add_argument('--ohgo', action='store_true',
+                      help='append a snapshot of current southwest Ohio road conditions from OHGO')
     parser.add_argument('--reprocess', action='store_true',
                         help='with --full: apply changed cleaning logic to existing '
                              'dimension members and rewrite every 7iz8-ecuw crash '
@@ -515,12 +521,17 @@ def main():
         parser.error('--reprocess needs --full: only a full extract covers every crash')
     if args.allow_deletions and not (args.delta or args.full):
         parser.error('--allow-deletions only applies to a --delta or --full load')
-    if not (args.setup or args.delta or args.full or args.panel):
-        parser.error('nothing to do: pass --setup, --delta, --full, or --panel')
+    if args.ohgo and (args.setup or args.panel):
+        parser.error('--ohgo runs alone')
+    if not (args.setup or args.delta or args.full or args.panel or args.ohgo):
+        parser.error('nothing to do: pass --setup, --delta, --full, --panel, or --ohgo')
     setup = args.setup or args.reprocess   # --reprocess must install the new view first
 
     config = Config.from_env()
     client = gbq.get_client(config)
+    if args.ohgo:
+        ohgo.snapshot(client, config)   # before the lease: see Get_OHGO.py
+        return
     sections = load_sql_sections(SQL_FILE, config)
     started_at = datetime.now(timezone.utc)
 

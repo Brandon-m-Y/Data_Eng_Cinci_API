@@ -10,6 +10,7 @@ import pandas as pd
 import requests
 
 import Get_Data as extract
+import Get_OHGO as ohgo
 import Load_to_GBQ as staging
 import Run_Pipeline as pipeline
 from Pipeline_Config import Config
@@ -354,9 +355,52 @@ class RunnerTests(unittest.TestCase):
 
     def test_valid_flags_reach_configuration(self):
         for argv in (('--delta',), ('--full', '--reprocess'), ('--setup',), ('--panel',),
-                     ('--full', '--allow-deletions')):
+                     ('--full', '--allow-deletions'), ('--ohgo',)):
             with self.subTest(argv=argv), self.assertRaisesRegex(RuntimeError, 'stop after'):
                 self.parse(*argv)
+
+    def test_ohgo_runs_alone(self):
+        for argv in (('--ohgo', '--setup'), ('--ohgo', '--panel'), ('--ohgo', '--delta')):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit):
+                self.parse(*argv)
+
+    def test_ohgo_never_takes_the_lease(self):
+        with patch('sys.argv', ['Run_Pipeline.py', '--ohgo']), \
+             patch.object(pipeline, 'Config'), patch.object(pipeline.gbq, 'get_client'), \
+             patch.object(pipeline.ohgo, 'snapshot') as snapshot, \
+             patch.object(pipeline, 'Lease') as lease:
+            pipeline.main()
+        snapshot.assert_called_once()
+        lease.assert_not_called()
+
+
+class OhgoTests(unittest.TestCase):
+    def fetch(self, *bodies):
+        responses = [Mock(json=Mock(return_value=body)) for body in bodies]
+        with patch.dict('os.environ', {'OHGO_API_KEY': 'test-key'}), \
+             patch.object(requests.Session, 'get', side_effect=responses):
+            return ohgo.fetch()
+
+    def body(self, *ids, **changes):
+        return {'lastUpdated': '2026-12-24T01:08:05.9651178Z', 'rejectedFilters': [],
+                'totalResultCount': len(ids), 'results': [{'id': i} for i in ids], **changes}
+
+    def test_every_item_becomes_a_row_and_an_empty_resource_is_fine(self):
+        rows = self.fetch(self.body(), self.body('a', 'b'), self.body(), self.body('a'), self.body('w'))
+        self.assertEqual([(r['resource'], r['id']) for r in rows], [
+            ('construction', 'a'), ('construction', 'b'),
+            ('travel-delays', 'a'), ('weather-sensor-sites', 'w')])
+        self.assertEqual(len({r['fetched_at'] for r in rows}), 1)
+        self.assertEqual(rows[0]['payload'], {'id': 'a'})
+
+    def test_untrustworthy_answers_are_refused(self):
+        for message, bodies in (
+            ('rejected', [self.body('a', rejectedFilters=[{'key': 'region'}])]),
+            ('1 of 2', [self.body('a', totalResultCount=2)]),
+            ('empty snapshot', [self.body()] * len(ohgo.RESOURCES)),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(ValueError, message):
+                self.fetch(*bodies)
 
 
 class ConfigTests(unittest.TestCase):
