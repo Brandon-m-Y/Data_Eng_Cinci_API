@@ -8,15 +8,15 @@ Everything measured here was measured on 2026-12-23 unless it says otherwise.
 | Phase | What | Status |
 |---|---|---|
 | 0 | Collector: `python Run_Pipeline.py --ohgo` | **Built.** First snapshot (106 rows) saved 2026-12-23 |
-| 1 | Run it every 15 minutes in Google Cloud | Next. Until then, snapshots exist only when someone runs it |
-| 2 | Views that turn snapshots into chart-ready tables | SQL written and tested below, not created |
+| 1 | Run it every 15 minutes in Google Cloud | **Live** since 2026-12-23 (job `crash-etl-ohgo`, trigger `crash-etl-ohgo-15min`) |
+| 2 | Views that turn snapshots into chart-ready tables | Next. SQL written and tested below, not created |
 | 3 | State crash data for Butler, Warren, Clermont and Hamilton | Tested, not loaded |
 | 4 | A screen to see it on | Not started; decide after a week of data |
 | 5 | Features for the crash model | Needs months of data |
 
 **The goal:** live conditions first, while the same snapshots build up the
 history the model needs later. OHGO keeps no history, so any time we are not
-collecting is lost for good. That is why phase 1 comes before everything else.
+collecting is lost for good. That is why phase 1 came before everything else.
 
 ## What we found
 
@@ -109,9 +109,9 @@ minutes.
 
 ## Phase 1: collect on a schedule
 
-The variables are the ones set in [DEPLOY.md](DEPLOY.md). Push the collector to
-`main` first, so the image contains it; the workflow skips the OHGO job until
-the job exists.
+Done 2026-12-23; these are the commands that set it up, kept for a rebuild. The
+variables are the ones set in [DEPLOY.md](DEPLOY.md). Every push to `main` that
+rebuilds the image now updates this job too.
 
 Store the key (same method as DEPLOY.md step 3, so no stray newline gets in):
 
@@ -153,7 +153,7 @@ SELECT fetched_at, COUNT(*) AS items FROM crashes.ohgo_snapshot GROUP BY 1 ORDER
   mail about this one too. Its advice to check the writer lease does not apply:
   this job never takes it.
 - **Gap to close:** nothing notices if the schedule silently stops. Add a guard
-  to `deploy/watchdog.sql` once the schedule is running.
+  to `deploy/watchdog.sql`.
 
 ## Phase 2: views
 
